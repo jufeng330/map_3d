@@ -170,6 +170,67 @@ o3d.visualization.draw_geometries([pcd])
 
 ---
 
+## 与 WebODM 输出物对标说明
+
+本节用于对比 WebODM 常见输出物与本 GPU 流水线输出物的对应关系，帮助判断两套系统在交付结果上的重叠、差异与各自独有能力。
+
+### 1. WebODM 中也有、且本 README 输出物里存在的内容
+
+| WebODM 输出物 | 本 GPU 流水线对应输出 | 是否对应 | 主要差别 |
+|---|---|---|---|
+| `cameras.json` | `Step 1` 的 `cameras.bin` | 部分对应 | 都描述相机参数，但 WebODM 是可直接阅读的 JSON；本流程是 COLMAP 原生二进制格式，偏算法中间结果，需要解析后才能直接使用。 |
+| `images.json` | `Step 1` 的 `images.bin` | 部分对应 | 都包含影像位姿/观测关系；WebODM 输出更偏交付与集成，本流程保留的是 COLMAP 重建原始结果。 |
+| `odm_filterpoints/point_cloud.ply` | `Step 2` 的 `point_cloud.ply` | 部分对应 | 两者都是点云类成果，但 WebODM 这里是滤波后的密集 RGB 点云；本流程输出的是 3DGS 高斯点云 PLY，服务于高斯渲染与后续分组/Mesh 处理，不等价于传统密集点云。 |
+| `odm_meshing/odm_3dmodel.ply` | `Step 7` 的 `scene_mesh.obj` / `scene_mesh.ply` | 基本对应 | 都是网格模型；WebODM 更偏摄影测量白模，本流程是从高斯点云反求出的 Mesh，且额外支持实例级 Mesh。 |
+| `log.json` / `task_output.txt` | `Step 4` 的 `segmentation_log.json`、`Step 5` 的 `vector_report.json`、`Step 6` 的 `instance_info.json` | 弱对应 | 都带有处理过程信息，但 WebODM 提供的是任务级完整日志；本流程当前是步骤级日志/统计，未统一汇总为单一全流程日志。 |
+
+### 2. 双方都能产出，但表达重点不同的内容
+
+- **三维模型**：WebODM 提供的是传统摄影测量链路下的白模/纹理模型；本流程提供的是基于 Gaussian Splatting 的高斯场结果，以及由高斯场进一步提取出的 Mesh。
+- **相机位姿成果**：WebODM 以 `cameras.json`、`images.json` 形式更适合工程对接；本流程以 `cameras.bin`、`images.bin` 形式保留 COLMAP 原始重建结果，更适合算法链路继续处理。
+- **日志与统计**：WebODM 有完整任务日志、性能统计、质量报告；本流程更偏算法模块自己的统计结果，暂未形成统一的任务总报告。
+
+### 3. WebODM 独有，而本 GPU README 当前未包含的输出物
+
+以下输出物在 WebODM 描述中存在，但本 `src/gpu/readme.md` 的 GPU 流水线输出物中**没有对应交付**：
+
+- `all.zip`：网页端全量成果压缩包
+- `benchmark.txt`：性能耗时与硬件统计
+- `entwine_pointcloud`：用于 Potree/Web 端海量点云浏览的切片点云
+- `gcp`：地面控制点成果
+- `odm_dem/dsm.tif`、`dtm.tif`：DSM/DTM 高程模型
+- `odm_georeferencing/odm_georeferenced_model.las/laz`：带真实地理坐标的点云
+- `odm_orthophoto/odm_orthophoto.tif`：正射影像
+- `odm_report`：质量评估报告
+- `odm_texturing/odm_textured_model.obj`、`.mtl`、纹理图：带纹理 3D 模型
+- `odm_texturing_25d`：2.5D 纹理模型
+- `opensfm`：重建中间文件集合
+- `options.json`：任务参数配置
+
+这些输出说明 WebODM 更偏**标准摄影测量生产链**，尤其强调正射、DEM、地理坐标点云、质量报告与纹理模型等测绘/交付成果。
+
+### 4. 本 GPU 流水线独有，而 WebODM 列表中未体现的输出物
+
+以下输出物是本 GPU 流水线的特色能力，在你提供的 WebODM 输出物列表中没有直接对应项：
+
+- `predict*/labels/*.txt`、`predict*/*.jpg`：YOLO 建筑检测结果与检测可视化
+- `*_det*_mask.png`、`*_combined_mask.png`：SAM 实例分割掩码
+- `building_vectors.shp`、`building_vectors.geojson`：建筑矢量成果
+- `instance_labels.npy`、`instance_*.ply`、`instance_info.json`：Gaussian 实例分组结果
+- `instances/instance_*.obj|ply`、`instance_meshes.json`：实例级 Mesh 输出
+
+这些输出说明本流程更偏**面向建筑目标理解的三维 AI 处理链**：不仅重建场景，还继续完成检测、分割、矢量化、实例分组和实例级 Mesh 提取。
+
+### 5. 结论
+
+如果从交付物角度看：
+
+- **WebODM 更像标准航测/摄影测量平台**，重点是正射、DEM、地理坐标点云、纹理模型和质量报告。
+- **本 GPU 流水线更像面向建筑目标分析的 3D AI 管线**，重点是高斯场、实例分割、建筑矢量化、实例级高斯分组与 Mesh。
+- 两者在**位姿结果、点云、Mesh**这三类成果上存在交集，但底层表达方式和最终用途并不完全相同。
+
+---
+
 ## 最终输出物说明
 
 按项目交付角度，最终产物建议以以下三类文件为主：
