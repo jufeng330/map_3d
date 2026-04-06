@@ -136,3 +136,7 @@ dmypy.json
 
 # Cython debug symbols
 cython_debug/
+
+# Local large model files / editor artifacts
+src/cpu/yolov8x.pt
+*.swp
