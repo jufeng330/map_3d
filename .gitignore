@@ -139,4 +139,5 @@ cython_debug/
 
 # Local large model files / editor artifacts
 src/cpu/yolov8x.pt
+src/gpu/yolov8x.pt
 *.swp
