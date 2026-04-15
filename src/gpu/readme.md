@@ -46,8 +46,9 @@ bash map_3d/src/gpu/run_gpu_pipeline.sh --image-dir <图片目录> --from-step 3
 - `images.bin`：每张图像的外参与观测关系
 - `points3D.bin`：稀疏三维点云
 
+算法：
+- COLMAP
 可视化：
-
 - COLMAP GUI 打开该模型目录可查看稀疏重建
 
 ### Step 2: 3DGS 训练（官方 gaussian-splatting）
@@ -60,13 +61,12 @@ bash map_3d/src/gpu/run_gpu_pipeline.sh --image-dir <图片目录> --from-step 3
 输出路径：`/mnt/github/map_data_processing/data/uav3d_gpu_project/output/3dgs`
 
 输出数据说明：
-
+- 点云数据
 - `point_cloud/iteration_*/point_cloud.ply`：各保存迭代的高斯点云
 - `point_cloud.ply`：统一导出的最新结果（便于后续步骤读取）
 
 可视化：
-
-- 用 SIBR viewer 或支持 PLY/3DGS 的工具查看
+- 用 supersplat 的工具查看
 - Open3D 简看：
 
 ```python
@@ -97,7 +97,8 @@ o3d.visualization.draw_geometries([pcd])
 基础功能：
 
 - 基于 YOLO 检测框进行实例级分割
-- 生成单实例掩码与合并掩码
+- 生成单实例掩码与合并掩码，SAM 解决了从“大概位置”到“精确轮廓
+- 为图像中的每个独立个体分配唯一的 ID
 
 输出路径（VR 模式）：`/mnt/github/map_data_processing/data/uav3d_gpu_project/output/segmentation_vr`
 
@@ -117,6 +118,7 @@ o3d.visualization.draw_geometries([pcd])
 
 - 将分割掩码轮廓转换为矢量面
 - 结合三维数据补充高度、面积、体积等属性
+- TODO: 当前功能存在严重问题需要
 
 输出路径（VR 模式）：`/mnt/github/map_data_processing/data/uav3d_gpu_project/output/vectors_vr`
 
@@ -127,7 +129,6 @@ o3d.visualization.draw_geometries([pcd])
 - `vector_report.json`：矢量统计报告
 
 可视化：
-
 - QGIS/ArcGIS 打开 `.shp` 或 `.geojson`
 
 ### Step 6: Gaussian 实例分组
@@ -135,7 +136,10 @@ o3d.visualization.draw_geometries([pcd])
 基础功能：
 
 - 将 3D 高斯点投影到多视角掩码进行投票
-- 给高斯点分配实例标签
+- 给高斯点分配实例标签，具备语义意识。明确知道哪些点属于同一物体
+- 从一团点云到一个具体物体”跨越的关键步骤。它利用 2D 分割的成果（Step 4 的 SAM 结果）反向约束 3D 空间中的高斯点。
+
+算法说明：
 
 输出路径：`/mnt/github/map_data_processing/data/uav3d_gpu_project/output/grouping`
 
@@ -155,6 +159,8 @@ o3d.visualization.draw_geometries([pcd])
 
 - 从高斯点云重建场景网格（优先 Poisson）
 - 可选按实例输出独立网格
+- 它将发散的、半透明的 3D 高斯点（Gaussians） 真正固化为具有几何拓扑结构的 三角网格（Mesh）。 
+- GIS 软件支持 3D 图层。你可以将 scene_mesh.obj 叠加在你之前生成的 building_vectors.shp（矢量面） 之上，实现“2D 矢量 + 3D 实体”的联动显示
 
 输出路径：`/mnt/github/map_data_processing/data/uav3d_gpu_project/output/mesh`
 
