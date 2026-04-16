@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
     cat <<'EOF'
 用法:
-  bash map_3d/src/gpu/run_gpu_pipeline.sh --image-dir <路径> [--iterations 7000] [--gpu-id 0] [--mode vr|basic] [--from-step 1] [--to-step 7]
+  bash map_3d/src/gpu/run_gpu_pipeline.sh --image-dir <路径> [--iterations 7000] [--gpu-id 0] [--mode vr|basic] [--from-step 1] [--to-step 11]
 
 参数:
   --image-dir   输入图片目录（必填）
@@ -17,7 +17,7 @@ usage() {
                 vr:   使用 04_rec_building_segmentation_VR.py + 05_generate_vectors_VR.py
                 basic:使用 04_rec_building_segmentation.py + 05_generate_vectors.py
   --from-step   起始步骤编号，默认 1
-  --to-step     结束步骤编号，默认 7
+  --to-step     结束步骤编号，默认 11
 
 步骤编号:
   1: COLMAP GPU 重建
@@ -27,6 +27,10 @@ usage() {
   5: 矢量化（按 mode 自动选 vr/basic 版本）
   6: Gaussian 实例分组
   7: Mesh 提取
+  8: 对象注册表构建
+  9: 对象属性计算
+ 10: 对象质量评估
+ 11: 对象足迹生成
 EOF
 }
 
@@ -35,7 +39,7 @@ ITERATIONS=7000
 GPU_ID=0
 MODE="vr"
 FROM_STEP=1
-TO_STEP=7
+TO_STEP=11
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -96,8 +100,8 @@ if ! [[ "$FROM_STEP" =~ ^[0-9]+$ && "$TO_STEP" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
-if (( FROM_STEP < 1 || TO_STEP > 7 || FROM_STEP > TO_STEP )); then
-    echo "错误: 步骤范围非法，请满足 1 <= from-step <= to-step <= 7"
+if (( FROM_STEP < 1 || TO_STEP > 11 || FROM_STEP > TO_STEP )); then
+    echo "错误: 步骤范围非法，请满足 1 <= from-step <= to-step <= 11"
     exit 1
 fi
 
@@ -146,6 +150,10 @@ fi
 
 run_step_if_selected 6 "Gaussian 实例分组" python "$SCRIPT_DIR/06_gaussian_grouping.py"
 run_step_if_selected 7 "Mesh 提取" python "$SCRIPT_DIR/07_extract_mesh.py"
+run_step_if_selected 8 "对象注册表构建" python "$SCRIPT_DIR/08_build_object_registry.py"
+run_step_if_selected 9 "对象属性计算" python "$SCRIPT_DIR/09_compute_object_attributes.py"
+run_step_if_selected 10 "对象质量评估" python "$SCRIPT_DIR/10_evaluate_object_quality.py"
+run_step_if_selected 11 "对象足迹生成" python "$SCRIPT_DIR/11_generate_object_footprints.py"
 
 echo ""
 echo "============================================================"

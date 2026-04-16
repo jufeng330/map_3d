@@ -30,10 +30,38 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+
+def ensure_base_conda_env() -> None:
+    current_env = os.environ.get("CONDA_DEFAULT_ENV")
+    if current_env in (None, "", "base"):
+        return
+
+    try:
+        conda_base = subprocess.check_output(
+            ["conda", "info", "--base"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception:
+        return
+
+    base_python = Path(conda_base) / "bin" / "python"
+    if not base_python.exists() or Path(sys.executable).resolve() == base_python.resolve():
+        return
+
+    env = os.environ.copy()
+    env["CONDA_DEFAULT_ENV"] = "base"
+    os.execve(str(base_python), [str(base_python), __file__, *sys.argv[1:]], env)
+
+
+ensure_base_conda_env()
 
 import geopandas as gpd
 

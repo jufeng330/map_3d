@@ -26,12 +26,23 @@ import cv2
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+DEFAULT_PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
+
+
+def resolve_path(env_name: str, default: Path) -> Path:
+    value = os.environ.get(env_name)
+    if value is None or value.strip() == "":
+        return default
+    return Path(value).expanduser().resolve()
+
+
 # 路径配置
-PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
-GAUSSIAN_DIR = PROJECT_DIR / "output" / "3dgs"
-INSTANCE_DIR = PROJECT_DIR / "output" / "grouping"
+PROJECT_DIR = resolve_path("PROJECT_DIR", DEFAULT_PROJECT_DIR)
+OUTPUT_ROOT = resolve_path("OUTPUT_DIR", PROJECT_DIR / "output")
+GAUSSIAN_DIR = resolve_path("GAUSSIAN_DIR", OUTPUT_ROOT / "3dgs")
+INSTANCE_DIR = resolve_path("GROUPING_DIR", OUTPUT_ROOT / "grouping")
 IMAGE_DIR = Path(os.environ.get("UAV_IMAGE_DIR", "/mnt/github/map_data_processing/data/images"))
-OUTPUT_DIR = PROJECT_DIR / "output" / "mesh"
+OUTPUT_DIR = resolve_path("MESH_DIR", OUTPUT_ROOT / "mesh")
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -102,7 +113,7 @@ def read_gaussian_ply(ply_path: Path) -> Dict:
 
 def extract_mesh_poisson(xyz: np.ndarray, colors: np.ndarray = None,
                          depth: int = 8, width: float = 0.0,
-                         linear_fit: bool = False) -> Tuple[np.ndarray, np.ndarray]:
+                         linear_fit: bool = False) -> Tuple[np.ndarray, np.ndarray, str]:
     """
     使用泊松重建从点云提取Mesh
 
@@ -146,14 +157,14 @@ def extract_mesh_poisson(xyz: np.ndarray, colors: np.ndarray = None,
         vertices = np.asarray(mesh.vertices)
         faces = np.asarray(mesh.triangles)
 
-        return vertices, faces
+        return vertices, faces, 'poisson'
 
     except ImportError:
         print("警告: Open3D未安装，使用简化方法")
         return extract_mesh_ball_pivoting(xyz, colors)
 
 
-def extract_mesh_ball_pivoting(xyz: np.ndarray, colors: np.ndarray = None) -> Tuple[np.ndarray, np.ndarray]:
+def extract_mesh_ball_pivoting(xyz: np.ndarray, colors: np.ndarray = None) -> Tuple[np.ndarray, np.ndarray, str]:
     """
     使用Ball Pivoting算法从点云提取Mesh (备选方案)
 
@@ -192,14 +203,14 @@ def extract_mesh_ball_pivoting(xyz: np.ndarray, colors: np.ndarray = None) -> Tu
         vertices = np.asarray(mesh.vertices)
         faces = np.asarray(mesh.triangles)
 
-        return vertices, faces
+        return vertices, faces, 'ball_pivoting'
 
     except ImportError:
         # 简化方案：生成凸包或alpha shape
         return create_convex_hull(xyz)
 
 
-def create_convex_hull(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+def create_convex_hull(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray, str]:
     """
     创建点云的凸包 (最简化方案)
 
@@ -218,7 +229,7 @@ def create_convex_hull(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
 
         mesh, _ = pcd.compute_convex_hull()
 
-        return np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+        return np.asarray(mesh.vertices), np.asarray(mesh.triangles), 'convex_hull'
 
     except ImportError:
         # 如果连open3d都没有，生成一个简单的盒子
@@ -247,11 +258,13 @@ def create_convex_hull(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
             [1, 2, 6], [1, 6, 5],  # 右面
         ])
 
-        return vertices, faces
+        return vertices, faces, 'bbox_fallback'
 
 
 def save_mesh_obj(vertices: np.ndarray, faces: np.ndarray, output_path: Path,
                   vertex_colors: np.ndarray = None):
+    if vertex_colors is not None and len(vertex_colors) != len(vertices):
+        vertex_colors = None
     """
     保存Mesh为OBJ格式
 
@@ -286,6 +299,8 @@ def save_mesh_obj(vertices: np.ndarray, faces: np.ndarray, output_path: Path,
 
 def save_mesh_ply(vertices: np.ndarray, faces: np.ndarray, output_path: Path,
                   vertex_colors: np.ndarray = None):
+    if vertex_colors is not None and len(vertex_colors) != len(vertices):
+        vertex_colors = None
     """
     保存Mesh为PLY格式
 
@@ -330,7 +345,7 @@ def save_mesh_ply(vertices: np.ndarray, faces: np.ndarray, output_path: Path,
     print(f"  保存PLY: {output_path}")
 
 
-def extract_mesh_from_gaussian(gaussian_data: Dict, method: str = 'poisson') -> Tuple[np.ndarray, np.ndarray]:
+def extract_mesh_from_gaussian(gaussian_data: Dict, method: str = 'poisson') -> Tuple[np.ndarray, np.ndarray, str]:
     """
     从高斯场数据提取Mesh
 
@@ -364,7 +379,6 @@ def process_instance_meshes(gaussian_data: Dict, instance_dir: Path, output_dir:
         instance_dir: 实例分组结果目录
         output_dir: 输出目录
     """
-    # 加载实例标签
     labels_path = instance_dir / "instance_labels.npy"
     if not labels_path.exists():
         print("  未找到实例标签文件，跳过实例Mesh生成")
@@ -379,13 +393,19 @@ def process_instance_meshes(gaussian_data: Dict, instance_dir: Path, output_dir:
     instance_mesh_dir.mkdir(exist_ok=True)
 
     instance_meshes = {}
+    skipped_small_instances = []
+    mesh_failures = []
 
     for instance_id in unique_labels:
         mask = labels == instance_id
-        if mask.sum() < 50:  # 忽略过小的实例
+        point_count = int(mask.sum())
+        if point_count < 50:  # 忽略过小的实例
+            skipped_small_instances.append({
+                'instance_id': int(instance_id),
+                'num_points': point_count,
+            })
             continue
 
-        # 提取实例点云
         instance_xyz = gaussian_data['xyz'][mask]
         instance_colors = gaussian_data.get('colors')
         if instance_colors is not None:
@@ -393,13 +413,11 @@ def process_instance_meshes(gaussian_data: Dict, instance_dir: Path, output_dir:
 
         print(f"\n  实例 {instance_id}: {len(instance_xyz)} 点")
 
-        # 提取Mesh
         try:
-            vertices, faces = extract_mesh_poisson(
+            vertices, faces, mesh_method = extract_mesh_poisson(
                 instance_xyz, instance_colors, depth=7
             )
 
-            # 保存
             obj_path = instance_mesh_dir / f"instance_{instance_id}.obj"
             save_mesh_obj(vertices, faces, obj_path, instance_colors)
 
@@ -409,16 +427,47 @@ def process_instance_meshes(gaussian_data: Dict, instance_dir: Path, output_dir:
             instance_meshes[int(instance_id)] = {
                 'num_vertices': len(vertices),
                 'num_faces': len(faces),
-                'obj_file': str(obj_path.name)
+                'obj_file': str(obj_path.name),
+                'ply_file': str(ply_path.name),
+                'mesh_method': mesh_method,
+                'is_fallback_mesh': mesh_method in {'convex_hull', 'bbox_fallback'},
             }
 
         except Exception as e:
             print(f"    提取失败: {e}")
+            mesh_failures.append({
+                'instance_id': int(instance_id),
+                'num_points': point_count,
+                'error': str(e),
+            })
 
-    # 保存实例Mesh信息
+    fallback_mesh_count = sum(1 for info in instance_meshes.values() if info.get('is_fallback_mesh'))
+    summary = {
+        'total_labeled_instances': int(len(unique_labels)),
+        'generated_mesh_instances': int(len(instance_meshes)),
+        'fallback_mesh_count': int(fallback_mesh_count),
+        'non_fallback_mesh_count': int(len(instance_meshes) - fallback_mesh_count),
+        'skipped_small_instance_count': int(len(skipped_small_instances)),
+        'skipped_small_instances': skipped_small_instances,
+        'mesh_failure_count': int(len(mesh_failures)),
+        'mesh_failures': mesh_failures,
+    }
+
     info_path = instance_mesh_dir / "instance_meshes.json"
     with open(info_path, 'w') as f:
         json.dump(instance_meshes, f, indent=2)
+
+    summary_path = instance_mesh_dir / "instance_mesh_summary.json"
+    with open(summary_path, 'w') as f:
+        json.dump(summary, f, indent=2)
+
+    print(f"  生成实例Mesh: {len(instance_meshes)}")
+    print(f"  因点数<50跳过: {len(skipped_small_instances)}")
+    if skipped_small_instances:
+        top_skipped = sorted(skipped_small_instances, key=lambda item: item['num_points'], reverse=True)[:10]
+        print(f"  跳过实例(Top10): {top_skipped}")
+    if mesh_failures:
+        print(f"  Mesh提取失败: {len(mesh_failures)}")
 
     return instance_meshes
 
@@ -467,9 +516,10 @@ def main():
     print("\n[2/3] 生成全场景Mesh...")
 
     method = 'poisson' if has_open3d else 'convex_hull'
-    vertices, faces = extract_mesh_from_gaussian(gaussian_data, method=method)
+    vertices, faces, scene_mesh_method = extract_mesh_from_gaussian(gaussian_data, method=method)
 
     print(f"  生成 {len(vertices)} 个顶点, {len(faces)} 个面")
+    print(f"  场景Mesh方法: {scene_mesh_method}")
 
     # 保存
     obj_path = OUTPUT_DIR / "scene_mesh.obj"
