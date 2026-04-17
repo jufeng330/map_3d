@@ -57,9 +57,21 @@ MIN_COOBSERVE = 5
 MIN_AFFINITY = 0.25
 TOP_NODES_PER_IMAGE = 1
 MIN_INSTANCE_POINTS = 10
+MESH_MIN_INSTANCE_POINTS = 50
+SMALL_INSTANCE_MERGE_THRESHOLD = 50
 KNN_K = 8
 MIN_LABELED_NEIGHBORS = 4
 KNN_MAJORITY_RATIO = 0.7
+SMALL_INSTANCE_NEIGHBOR_K = 12
+SMALL_INSTANCE_DOMINANCE_RATIO = 0.6
+TARGET_PROMOTION_MIN_POINTS = 50
+TARGET_PROMOTION_MAX_POINTS = 199
+TARGET_PROMOTION_K = 12
+TARGET_PROMOTION_MIN_MATCHES = 4
+TARGET_PROMOTION_DOMINANCE_RATIO = 0.8
+TARGET_PROMOTION_MAX_Z_DIFF = 0.45
+TARGET_PROMOTION_MAX_HEIGHT_GROWTH = 1.2
+TARGET_PROMOTION_MAX_FOOTPRINT_GROWTH = 1.3
 PROGRESS_INTERVAL = 10000
 
 COLMAP_CAMERA_MODELS = {
@@ -631,10 +643,165 @@ def propagate_unlabeled_labels_knn(xyz: np.ndarray, labels: np.ndarray) -> Tuple
     return labels, propagated
 
 
+def merge_small_instances(xyz: np.ndarray, labels: np.ndarray) -> Tuple[np.ndarray, int]:
+    unique_labels = np.unique(labels[labels >= 0])
+    if len(unique_labels) == 0:
+        return labels, 0
+
+    counts = {int(label): int((labels == label).sum()) for label in unique_labels}
+    small_labels = [label for label, count in counts.items() if count < SMALL_INSTANCE_MERGE_THRESHOLD]
+    large_labels = {label for label, count in counts.items() if count >= SMALL_INSTANCE_MERGE_THRESHOLD}
+    if not small_labels or not large_labels:
+        return labels, 0
+
+    try:
+        from scipy.spatial import cKDTree
+    except ImportError:
+        print("  警告: scipy 未安装，跳过小实例合并")
+        return labels, 0
+
+    reassigned = 0
+    large_indices = np.where(np.isin(labels, list(large_labels)))[0]
+    if len(large_indices) == 0:
+        return labels, 0
+
+    tree = cKDTree(xyz[large_indices])
+    query_k = min(SMALL_INSTANCE_NEIGHBOR_K, len(large_indices))
+
+    for small_label in small_labels:
+        point_indices = np.where(labels == small_label)[0]
+        if len(point_indices) == 0:
+            continue
+
+        candidate_counts = Counter()
+        for point_idx in point_indices:
+            _distances, neighbor_pos = tree.query(xyz[point_idx], k=query_k)
+            neighbor_pos = np.atleast_1d(neighbor_pos)
+            neighbor_labels = labels[large_indices[neighbor_pos]]
+            candidate_counts.update(int(label) for label in neighbor_labels.tolist())
+
+        if not candidate_counts:
+            continue
+
+        target_label, target_votes = candidate_counts.most_common(1)[0]
+        total_votes = sum(candidate_counts.values())
+        if total_votes <= 0:
+            continue
+
+        if target_votes / total_votes >= SMALL_INSTANCE_DOMINANCE_RATIO:
+            labels[point_indices] = target_label
+            reassigned += int(len(point_indices))
+
+    return labels, reassigned
+
+
+
+def promote_near_threshold_instances(xyz: np.ndarray, labels: np.ndarray) -> Tuple[np.ndarray, int]:
+    unlabeled_indices = np.where(labels < 0)[0]
+    if len(unlabeled_indices) == 0:
+        return labels, 0
+
+    unique_labels = np.unique(labels[labels >= 0])
+    if len(unique_labels) == 0:
+        return labels, 0
+
+    counts = {int(label): int((labels == label).sum()) for label in unique_labels}
+    target_labels = [
+        label for label, count in counts.items()
+        if TARGET_PROMOTION_MIN_POINTS <= count <= TARGET_PROMOTION_MAX_POINTS
+    ]
+    if not target_labels:
+        return labels, 0
+
+    try:
+        from scipy.spatial import cKDTree
+    except ImportError:
+        print("  警告: scipy 未安装，跳过定向补点")
+        return labels, 0
+
+    target_points_by_label = {
+        int(label): np.where(labels == label)[0]
+        for label in target_labels
+    }
+    target_stats = {}
+    for label, point_indices in target_points_by_label.items():
+        points = xyz[point_indices]
+        min_bounds = points.min(axis=0)
+        max_bounds = points.max(axis=0)
+        footprint = max(float(max_bounds[0] - min_bounds[0]), 1e-6) * max(float(max_bounds[1] - min_bounds[1]), 1e-6)
+        height = max(float(max_bounds[2] - min_bounds[2]), 1e-6)
+        target_stats[label] = {
+            'mean_z': float(points[:, 2].mean()),
+            'height': height,
+            'footprint': footprint,
+            'min_bounds': min_bounds,
+            'max_bounds': max_bounds,
+        }
+
+    labeled_target_indices = np.concatenate([target_points_by_label[label] for label in target_labels])
+    if len(labeled_target_indices) == 0:
+        return labels, 0
+
+    tree = cKDTree(xyz[labeled_target_indices])
+    query_k = min(TARGET_PROMOTION_K, len(labeled_target_indices))
+    promoted = 0
+
+    for point_idx in unlabeled_indices:
+        _distances, neighbor_pos = tree.query(xyz[point_idx], k=query_k)
+        neighbor_pos = np.atleast_1d(neighbor_pos)
+        neighbor_labels = labels[labeled_target_indices[neighbor_pos]]
+        if neighbor_labels.size < TARGET_PROMOTION_MIN_MATCHES:
+            continue
+
+        counts_local = Counter(int(label) for label in neighbor_labels.tolist())
+        target_label, target_votes = counts_local.most_common(1)[0]
+        if target_votes < TARGET_PROMOTION_MIN_MATCHES:
+            continue
+        if target_votes / float(neighbor_labels.size) < TARGET_PROMOTION_DOMINANCE_RATIO:
+            continue
+
+        stats = target_stats.get(int(target_label))
+        if stats is None:
+            continue
+
+        z_diff = abs(float(xyz[point_idx, 2]) - stats['mean_z'])
+        if z_diff > TARGET_PROMOTION_MAX_Z_DIFF:
+            continue
+
+        new_min = np.minimum(stats['min_bounds'], xyz[point_idx])
+        new_max = np.maximum(stats['max_bounds'], xyz[point_idx])
+        new_height = max(float(new_max[2] - new_min[2]), 1e-6)
+        new_footprint = max(float(new_max[0] - new_min[0]), 1e-6) * max(float(new_max[1] - new_min[1]), 1e-6)
+        if new_height > stats['height'] * TARGET_PROMOTION_MAX_HEIGHT_GROWTH:
+            continue
+        if new_footprint > stats['footprint'] * TARGET_PROMOTION_MAX_FOOTPRINT_GROWTH:
+            continue
+
+        labels[point_idx] = int(target_label)
+        promoted += 1
+
+        points = np.where(labels == target_label)[0]
+        target_points = xyz[points]
+        min_bounds = target_points.min(axis=0)
+        max_bounds = target_points.max(axis=0)
+        target_stats[int(target_label)] = {
+            'mean_z': float(target_points[:, 2].mean()),
+            'height': max(float(max_bounds[2] - min_bounds[2]), 1e-6),
+            'footprint': max(float(max_bounds[0] - min_bounds[0]), 1e-6) * max(float(max_bounds[1] - min_bounds[1]), 1e-6),
+            'min_bounds': min_bounds,
+            'max_bounds': max_bounds,
+        }
+
+    return labels, promoted
+
+
+
 def build_grouping_stats(num_points: int, mask_stats: Dict[str, int], node_info: Dict[int, Dict],
                          global_members: Dict[int, Dict], labels_before_knn: np.ndarray,
                          labels_after_knn: np.ndarray, point_valid_views: np.ndarray,
-                         point_foreground_views: np.ndarray, instance_info: Dict[int, Dict]) -> Dict:
+                         point_foreground_views: np.ndarray, instance_info: Dict[int, Dict],
+                         small_instance_reassigned_count: int = 0,
+                         target_promotion_count: int = 0) -> Dict:
     assigned_before_knn = int((labels_before_knn >= 0).sum())
     assigned_after_knn = int((labels_after_knn >= 0).sum())
     instance_sizes = sorted((info['num_points'] for info in instance_info.values()), reverse=True)
@@ -648,13 +815,15 @@ def build_grouping_stats(num_points: int, mask_stats: Dict[str, int], node_info:
         'assignment_rate_before_knn': round(assigned_before_knn / num_points, 6) if num_points else 0.0,
         'assignment_rate_after_knn': round(assigned_after_knn / num_points, 6) if num_points else 0.0,
         'knn_propagated_count': int(assigned_after_knn - assigned_before_knn),
+        'small_instance_reassigned_count': int(small_instance_reassigned_count),
+        'target_promotion_count': int(target_promotion_count),
         'matched_mask_count': int(mask_stats['matched_mask_count']),
         'missing_mask_count': int(mask_stats['missing_mask_count']),
         'mask_node_count': int(len(node_info)),
         'global_instance_count': int(len(global_members)),
         'instance_count_saved': int(len(instance_info)),
-        'instances_ge_50_points': int(sum(1 for size in instance_sizes if size >= 50)),
-        'instances_lt_50_points': int(sum(1 for size in instance_sizes if size < 50)),
+        'instances_ge_50_points': int(sum(1 for size in instance_sizes if size >= MESH_MIN_INSTANCE_POINTS)),
+        'instances_lt_50_points': int(sum(1 for size in instance_sizes if size < MESH_MIN_INSTANCE_POINTS)),
         'largest_instance_points': instance_sizes[:10],
         'point_valid_view_stats': {
             'min': int(point_valid_views.min()) if len(point_valid_views) else 0,
@@ -720,6 +889,14 @@ def assign_gaussians_to_instances(gaussian_data: Dict, images: Dict, cameras: Di
     labels, propagated = propagate_unlabeled_labels_knn(gaussian_data['xyz'], labels)
     print(f"    KNN 补标 {propagated} 个高斯点")
 
+    print("  定向补点推进小实例过线...")
+    labels, target_promotion_count = promote_near_threshold_instances(gaussian_data['xyz'], labels)
+    print(f"    定向补点 {target_promotion_count} 个高斯点")
+
+    print("  合并小碎片实例...")
+    labels, small_instance_reassigned_count = merge_small_instances(gaussian_data['xyz'], labels)
+    print(f"    小实例并入 {small_instance_reassigned_count} 个高斯点")
+
     global_instance_map = {}
     for global_id, info in global_members.items():
         global_instance_map[int(global_id)] = {
@@ -737,7 +914,9 @@ def assign_gaussians_to_instances(gaussian_data: Dict, images: Dict, cameras: Di
         labels,
         point_valid_views,
         point_foreground_views,
-        {}
+        {},
+        small_instance_reassigned_count=small_instance_reassigned_count,
+        target_promotion_count=target_promotion_count,
     )
     return labels, stats, global_instance_map
 
@@ -837,8 +1016,8 @@ def main():
     instance_info = save_instance_gaussians(gaussian_data, labels, OUTPUT_DIR)
 
     grouping_stats['instance_count_saved'] = int(len(instance_info))
-    grouping_stats['instances_ge_50_points'] = int(sum(1 for info in instance_info.values() if info['num_points'] >= 50))
-    grouping_stats['instances_lt_50_points'] = int(sum(1 for info in instance_info.values() if info['num_points'] < 50))
+    grouping_stats['instances_ge_50_points'] = int(sum(1 for info in instance_info.values() if info['num_points'] >= MESH_MIN_INSTANCE_POINTS))
+    grouping_stats['instances_lt_50_points'] = int(sum(1 for info in instance_info.values() if info['num_points'] < MESH_MIN_INSTANCE_POINTS))
     grouping_stats['largest_instance_points'] = sorted(
         (info['num_points'] for info in instance_info.values()), reverse=True
     )[:10]

@@ -213,11 +213,6 @@ def evaluate_quality_for_object(
             elif height > 80:
                 issues.append("height_too_high")
 
-    previous_issues = existing_quality.get("issues", [])
-    for issue in previous_issues:
-        if issue not in issues:
-            issues.append(issue)
-
     bounds_3d = geometry_payload.get("geometries", {}).get("bounds_3d")
 
     quality_payload = {

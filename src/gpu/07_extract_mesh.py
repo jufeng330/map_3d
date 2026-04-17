@@ -25,6 +25,7 @@ import numpy as np
 import cv2
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from scipy.spatial import ConvexHull
 
 DEFAULT_PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
 
@@ -46,6 +47,10 @@ OUTPUT_DIR = resolve_path("MESH_DIR", OUTPUT_ROOT / "mesh")
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+MIN_MESH_VERTICES = 50
+MIN_MESH_FACES = 100
+MAX_SUBDIVISION_ROUNDS = 3
 
 
 def check_sugar_available() -> bool:
@@ -212,7 +217,7 @@ def extract_mesh_ball_pivoting(xyz: np.ndarray, colors: np.ndarray = None) -> Tu
 
 def create_convex_hull(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray, str]:
     """
-    创建点云的凸包 (最简化方案)
+    创建点云的凸包
 
     Args:
         xyz: 点云坐标
@@ -221,6 +226,9 @@ def create_convex_hull(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray, str]:
         vertices: 顶点
         faces: 面
     """
+    if len(xyz) < 4:
+        return create_bbox_mesh(xyz)
+
     try:
         import open3d as o3d
 
@@ -232,33 +240,165 @@ def create_convex_hull(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray, str]:
         return np.asarray(mesh.vertices), np.asarray(mesh.triangles), 'convex_hull'
 
     except ImportError:
-        # 如果连open3d都没有，生成一个简单的盒子
-        min_bounds = xyz.min(axis=0)
-        max_bounds = xyz.max(axis=0)
+        try:
+            hull = ConvexHull(xyz)
+            vertices = np.asarray(xyz[hull.vertices], dtype=np.float32)
+            vertex_index = {int(src_idx): dst_idx for dst_idx, src_idx in enumerate(hull.vertices.tolist())}
+            faces = np.array([
+                [vertex_index[int(face[0])], vertex_index[int(face[1])], vertex_index[int(face[2])]]
+                for face in hull.simplices
+            ], dtype=np.int32)
+            return vertices, faces, 'convex_hull'
+        except Exception:
+            return create_bbox_mesh(xyz)
 
-        # 顶点
-        vertices = np.array([
-            [min_bounds[0], min_bounds[1], min_bounds[2]],
-            [max_bounds[0], min_bounds[1], min_bounds[2]],
-            [max_bounds[0], max_bounds[1], min_bounds[2]],
-            [min_bounds[0], max_bounds[1], min_bounds[2]],
-            [min_bounds[0], min_bounds[1], max_bounds[2]],
-            [max_bounds[0], min_bounds[1], max_bounds[2]],
-            [max_bounds[0], max_bounds[1], max_bounds[2]],
-            [min_bounds[0], max_bounds[1], max_bounds[2]],
-        ])
 
-        # 面 (两个三角形组成一个四边形面)
-        faces = np.array([
-            [0, 1, 2], [0, 2, 3],  # 底面
-            [4, 5, 6], [4, 6, 7],  # 顶面
-            [0, 1, 5], [0, 5, 4],  # 前面
-            [2, 3, 7], [2, 7, 6],  # 后面
-            [0, 3, 7], [0, 7, 4],  # 左面
-            [1, 2, 6], [1, 6, 5],  # 右面
-        ])
 
-        return vertices, faces, 'bbox_fallback'
+def create_bbox_mesh(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray, str]:
+    min_bounds = xyz.min(axis=0)
+    max_bounds = xyz.max(axis=0)
+
+    vertices = np.array([
+        [min_bounds[0], min_bounds[1], min_bounds[2]],
+        [max_bounds[0], min_bounds[1], min_bounds[2]],
+        [max_bounds[0], max_bounds[1], min_bounds[2]],
+        [min_bounds[0], max_bounds[1], min_bounds[2]],
+        [min_bounds[0], min_bounds[1], max_bounds[2]],
+        [max_bounds[0], min_bounds[1], max_bounds[2]],
+        [max_bounds[0], max_bounds[1], max_bounds[2]],
+        [min_bounds[0], max_bounds[1], max_bounds[2]],
+    ], dtype=np.float32)
+
+    faces = np.array([
+        [0, 1, 2], [0, 2, 3],
+        [4, 5, 6], [4, 6, 7],
+        [0, 1, 5], [0, 5, 4],
+        [2, 3, 7], [2, 7, 6],
+        [0, 3, 7], [0, 7, 4],
+        [1, 2, 6], [1, 6, 5],
+    ], dtype=np.int32)
+
+    return vertices, faces, 'bbox_fallback'
+
+
+
+def extract_mesh_trimesh(xyz: np.ndarray) -> Tuple[np.ndarray, np.ndarray, str]:
+    if len(xyz) < 4:
+        return create_bbox_mesh(xyz)
+
+    try:
+        import trimesh
+
+        hull = trimesh.convex.convex_hull(xyz)
+        vertices = np.asarray(hull.vertices, dtype=np.float32)
+        faces = np.asarray(hull.faces, dtype=np.int32)
+        if len(vertices) == 0 or len(faces) == 0:
+            return create_convex_hull(xyz)
+        return vertices, faces, 'trimesh_convex_hull'
+    except Exception:
+        return create_convex_hull(xyz)
+
+
+
+def is_fallback_mesh_method(mesh_method: str) -> bool:
+    return mesh_method == 'bbox_fallback'
+
+
+
+def choose_instance_mesh_method(point_count: int) -> str:
+    if point_count >= 200:
+        return 'poisson'
+    return 'trimesh'
+
+
+
+def choose_scene_mesh_method(has_open3d: bool) -> str:
+    if has_open3d:
+        return 'poisson'
+    return 'trimesh'
+
+
+
+def map_vertex_colors(vertices: np.ndarray, xyz: np.ndarray, colors: np.ndarray | None) -> np.ndarray | None:
+    if colors is None or len(vertices) == 0 or len(xyz) == 0:
+        return None
+
+    try:
+        from scipy.spatial import cKDTree
+    except ImportError:
+        return None
+
+    tree = cKDTree(xyz)
+    _distances, nearest_idx = tree.query(vertices, k=1)
+    nearest_idx = np.atleast_1d(nearest_idx)
+    return colors[nearest_idx]
+
+
+
+def subdivide_mesh(vertices: np.ndarray, faces: np.ndarray,
+                   target_min_vertices: int = MIN_MESH_VERTICES,
+                   target_min_faces: int = MIN_MESH_FACES,
+                   max_rounds: int = MAX_SUBDIVISION_ROUNDS) -> Tuple[np.ndarray, np.ndarray]:
+    if len(vertices) == 0 or len(faces) == 0:
+        return vertices, faces
+
+    current_vertices = np.asarray(vertices, dtype=np.float32)
+    current_faces = np.asarray(faces, dtype=np.int32)
+
+    for _ in range(max_rounds):
+        if len(current_vertices) >= target_min_vertices and len(current_faces) >= target_min_faces:
+            break
+
+        edge_midpoints: dict[tuple[int, int], int] = {}
+        new_vertices = current_vertices.tolist()
+        new_faces: list[list[int]] = []
+
+        def midpoint_index(a: int, b: int) -> int:
+            key = (a, b) if a < b else (b, a)
+            idx = edge_midpoints.get(key)
+            if idx is not None:
+                return idx
+            midpoint = ((current_vertices[a] + current_vertices[b]) / 2.0).tolist()
+            idx = len(new_vertices)
+            new_vertices.append(midpoint)
+            edge_midpoints[key] = idx
+            return idx
+
+        for face in current_faces:
+            a, b, c = [int(v) for v in face]
+            ab = midpoint_index(a, b)
+            bc = midpoint_index(b, c)
+            ca = midpoint_index(c, a)
+            new_faces.extend([
+                [a, ab, ca],
+                [ab, b, bc],
+                [ca, bc, c],
+                [ab, bc, ca],
+            ])
+
+        current_vertices = np.asarray(new_vertices, dtype=np.float32)
+        current_faces = np.asarray(new_faces, dtype=np.int32)
+
+    return current_vertices, current_faces
+
+
+
+def extract_mesh_with_method(xyz: np.ndarray, colors: np.ndarray = None,
+                             method: str = 'poisson', depth: int = 8) -> Tuple[np.ndarray, np.ndarray, np.ndarray | None, str]:
+    if method == 'poisson':
+        vertices, faces, mesh_method = extract_mesh_poisson(xyz, colors, depth=depth)
+    elif method == 'ball_pivoting':
+        vertices, faces, mesh_method = extract_mesh_ball_pivoting(xyz, colors)
+    elif method == 'trimesh':
+        vertices, faces, mesh_method = extract_mesh_trimesh(xyz)
+    elif method == 'convex_hull':
+        vertices, faces, mesh_method = create_convex_hull(xyz)
+    else:
+        vertices, faces, mesh_method = create_bbox_mesh(xyz)
+
+    vertices, faces = subdivide_mesh(vertices, faces)
+    vertex_colors = map_vertex_colors(vertices, xyz, colors)
+    return vertices, faces, vertex_colors, mesh_method
 
 
 def save_mesh_obj(vertices: np.ndarray, faces: np.ndarray, output_path: Path,
@@ -345,29 +485,25 @@ def save_mesh_ply(vertices: np.ndarray, faces: np.ndarray, output_path: Path,
     print(f"  保存PLY: {output_path}")
 
 
-def extract_mesh_from_gaussian(gaussian_data: Dict, method: str = 'poisson') -> Tuple[np.ndarray, np.ndarray, str]:
+def extract_mesh_from_gaussian(gaussian_data: Dict, method: str = 'poisson') -> Tuple[np.ndarray, np.ndarray, np.ndarray | None, str]:
     """
     从高斯场数据提取Mesh
 
     Args:
         gaussian_data: 高斯场数据
-        method: 提取方法 ('poisson', 'ball_pivoting', 'convex_hull')
+        method: 提取方法 ('poisson', 'ball_pivoting', 'convex_hull', 'trimesh')
 
     Returns:
         vertices: 顶点
         faces: 面
+        vertex_colors: 顶点颜色
+        mesh_method: 提取方法名
     """
     xyz = gaussian_data['xyz']
     colors = gaussian_data.get('colors')
 
     print(f"  点云大小: {len(xyz)}")
-
-    if method == 'poisson':
-        return extract_mesh_poisson(xyz, colors, depth=8)
-    elif method == 'ball_pivoting':
-        return extract_mesh_ball_pivoting(xyz, colors)
-    else:
-        return create_convex_hull(xyz)
+    return extract_mesh_with_method(xyz, colors, method=method, depth=8)
 
 
 def process_instance_meshes(gaussian_data: Dict, instance_dir: Path, output_dir: Path):
@@ -414,15 +550,16 @@ def process_instance_meshes(gaussian_data: Dict, instance_dir: Path, output_dir:
         print(f"\n  实例 {instance_id}: {len(instance_xyz)} 点")
 
         try:
-            vertices, faces, mesh_method = extract_mesh_poisson(
-                instance_xyz, instance_colors, depth=7
+            mesh_method_request = choose_instance_mesh_method(point_count)
+            vertices, faces, vertex_colors, mesh_method = extract_mesh_with_method(
+                instance_xyz, instance_colors, method=mesh_method_request, depth=7
             )
 
             obj_path = instance_mesh_dir / f"instance_{instance_id}.obj"
-            save_mesh_obj(vertices, faces, obj_path, instance_colors)
+            save_mesh_obj(vertices, faces, obj_path, vertex_colors)
 
             ply_path = instance_mesh_dir / f"instance_{instance_id}.ply"
-            save_mesh_ply(vertices, faces, ply_path, instance_colors)
+            save_mesh_ply(vertices, faces, ply_path, vertex_colors)
 
             instance_meshes[int(instance_id)] = {
                 'num_vertices': len(vertices),
@@ -430,7 +567,7 @@ def process_instance_meshes(gaussian_data: Dict, instance_dir: Path, output_dir:
                 'obj_file': str(obj_path.name),
                 'ply_file': str(ply_path.name),
                 'mesh_method': mesh_method,
-                'is_fallback_mesh': mesh_method in {'convex_hull', 'bbox_fallback'},
+                'is_fallback_mesh': is_fallback_mesh_method(mesh_method),
             }
 
         except Exception as e:
@@ -515,18 +652,18 @@ def main():
     # 2. 生成全场景Mesh
     print("\n[2/3] 生成全场景Mesh...")
 
-    method = 'poisson' if has_open3d else 'convex_hull'
-    vertices, faces, scene_mesh_method = extract_mesh_from_gaussian(gaussian_data, method=method)
+    method = choose_scene_mesh_method(has_open3d)
+    vertices, faces, scene_vertex_colors, scene_mesh_method = extract_mesh_from_gaussian(gaussian_data, method=method)
 
     print(f"  生成 {len(vertices)} 个顶点, {len(faces)} 个面")
     print(f"  场景Mesh方法: {scene_mesh_method}")
 
     # 保存
     obj_path = OUTPUT_DIR / "scene_mesh.obj"
-    save_mesh_obj(vertices, faces, obj_path, gaussian_data.get('colors'))
+    save_mesh_obj(vertices, faces, obj_path, scene_vertex_colors)
 
     ply_path = OUTPUT_DIR / "scene_mesh.ply"
-    save_mesh_ply(vertices, faces, ply_path, gaussian_data.get('colors'))
+    save_mesh_ply(vertices, faces, ply_path, scene_vertex_colors)
 
     # 3. 生成实例Mesh
     print("\n[3/3] 生成实例Mesh...")
