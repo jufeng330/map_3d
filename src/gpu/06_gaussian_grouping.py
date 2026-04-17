@@ -39,10 +39,22 @@ def resolve_path(env_name: str, default: Path) -> Path:
     return Path(value).expanduser().resolve()
 
 
+
+def derive_output_root(input_path: Path | None, fallback: Path) -> Path:
+    if input_path is None:
+        return fallback
+    resolved = input_path.expanduser().resolve()
+    parent = resolved.parent
+    if parent == resolved:
+        return fallback
+    return parent / "output"
+
+
 # 路径配置
 PROJECT_DIR = resolve_path("PROJECT_DIR", DEFAULT_PROJECT_DIR)
-OUTPUT_ROOT = resolve_path("OUTPUT_DIR", PROJECT_DIR / "output")
-GAUSSIAN_DIR = resolve_path("GAUSSIAN_DIR", OUTPUT_ROOT / "3dgs")
+GAUSSIAN_DIR = resolve_path("GAUSSIAN_DIR", PROJECT_DIR / "output" / "3dgs")
+DEFAULT_OUTPUT_ROOT = derive_output_root(GAUSSIAN_DIR, PROJECT_DIR / "output")
+OUTPUT_ROOT = resolve_path("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT)
 MASK_DIR = resolve_path("MASK_DIR", OUTPUT_ROOT / "segmentation")
 COLMAP_DIR = resolve_path("COLMAP_DIR", DEFAULT_COLMAP_DIR)
 OUTPUT_DIR = resolve_path("GROUPING_DIR", OUTPUT_ROOT / "grouping")

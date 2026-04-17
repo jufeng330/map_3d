@@ -38,8 +38,21 @@ def resolve_path(env_name: str, default: Path) -> Path:
     return Path(value).expanduser().resolve()
 
 
+
+def derive_output_root(input_path: Path | None, fallback: Path) -> Path:
+    if input_path is None:
+        return fallback
+    resolved = input_path.expanduser().resolve()
+    parent = resolved.parent
+    if parent == resolved:
+        return fallback
+    return parent / "output"
+
+
 PROJECT_DIR = resolve_path("PROJECT_DIR", DEFAULT_PROJECT_DIR)
-OUTPUT_DIR = resolve_path("OUTPUT_DIR", PROJECT_DIR / "output")
+GROUPING_DIR = resolve_path("GROUPING_DIR", PROJECT_DIR / "output" / "grouping")
+DEFAULT_OUTPUT_ROOT = derive_output_root(GROUPING_DIR, PROJECT_DIR / "output")
+OUTPUT_DIR = resolve_path("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT)
 GROUPING_DIR = resolve_path("GROUPING_DIR", OUTPUT_DIR / "grouping")
 MESH_DIR = resolve_path("MESH_DIR", OUTPUT_DIR / "mesh")
 TWIN_DIR = resolve_path("TWIN_DIR", OUTPUT_DIR / "twin")

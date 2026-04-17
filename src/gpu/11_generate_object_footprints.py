@@ -36,8 +36,21 @@ def resolve_path(env_name: str, default: Path) -> Path:
     return Path(value).expanduser().resolve()
 
 
+
+def derive_output_root(input_path: Path | None, fallback: Path) -> Path:
+    if input_path is None:
+        return fallback
+    resolved = input_path.expanduser().resolve()
+    parent = resolved.parent
+    if parent == resolved:
+        return fallback
+    return parent / "output"
+
+
 PROJECT_DIR = resolve_path("PROJECT_DIR", DEFAULT_PROJECT_DIR)
-OUTPUT_DIR = resolve_path("OUTPUT_DIR", PROJECT_DIR / "output")
+TWIN_DIR = resolve_path("TWIN_DIR", PROJECT_DIR / "output" / "twin")
+DEFAULT_OUTPUT_ROOT = derive_output_root(TWIN_DIR, PROJECT_DIR / "output")
+OUTPUT_DIR = resolve_path("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT)
 TWIN_DIR = resolve_path("TWIN_DIR", OUTPUT_DIR / "twin")
 OBJECTS_DIR = TWIN_DIR / "objects"
 INDEX_DIR = TWIN_DIR / "index"
