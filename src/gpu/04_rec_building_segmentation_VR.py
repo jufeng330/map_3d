@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# run_sam_vr.py - 楼宇分割模块 V2 (修复版)
+# run_sam_vr.py - 目标对象分割模块 V2
 #
 # 修复内容:
 # 1. 读取YOLO检测结果作为SAM的输入提示(替代图像中心点)
-# 2. 支持每张图像多个楼宇实例分割
+# 2. 支持每张图像多个目标实例分割
 # 3. 输出每个检测框对应的独立掩码
 #
 # 输入:
@@ -15,7 +15,7 @@
 #
 # 技术方案对齐:
 #   - SAM提示: YOLO检测框 → ✅ 正确
-#   - 分割目标: 楼宇实例 → ✅ 正确
+#   - 分割目标: YOLO检测到的物理对象实例 → ✅ 正确
 
 import os
 import sys
@@ -29,10 +29,13 @@ from typing import List, Tuple, Optional
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # 路径配置
-PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
-IMAGE_DIR = Path(os.environ.get("UAV_IMAGE_DIR", "/mnt/github/map_data_processing/data/images"))
-DETECTION_DIR = PROJECT_DIR / "output" / "detection" / "predict" / "labels"
-OUTPUT_DIR = PROJECT_DIR / "output" / "segmentation_vr"
+DEFAULT_IMAGE_DIR = "/mnt/github/map_data_processing/data/images"
+DEFAULT_OUTPUT_ROOT = "/mnt/github/map_data_processing/data/uav3d_gpu_project/output"
+
+IMAGE_DIR = Path(os.environ.get("UAV_IMAGE_DIR", DEFAULT_IMAGE_DIR))
+OUTPUT_ROOT = Path(os.environ.get("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT))
+DETECTION_DIR = Path(os.environ.get("DETECTION_LABEL_DIR", str(OUTPUT_ROOT / "detection" / "predict" / "labels")))
+OUTPUT_DIR = Path(os.environ.get("SEGMENTATION_DIR", str(OUTPUT_ROOT / "segmentation_vr")))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # COCO类别映射 (YOLO输出类别ID)
@@ -56,11 +59,25 @@ COCO_CLASSES = {
     79: 'toothbrush'
 }
 
-# 楼宇相关类别 (COCO中没有直接的building类别，但可能被识别为其他物体)
-# 如果使用自定义训练的模型，应调整为楼宇类别ID
-BUILDING_CLASS_IDS = [58, 59, 60, 61]  # potted plant, bed, dining table, toilet (占位，实际应使用楼宇类别)
-# 对于预训练模型，我们接受所有检测框
-ACCEPT_ALL_CLASSES = True  # 设为False时只处理BUILDING_CLASS_IDS中的类别
+# 目标类别过滤配置。
+# 若使用自定义模型并希望仅保留特定物理对象，可通过 TARGET_CLASS_IDS 传入类别ID列表。
+
+
+def parse_class_ids(value: str) -> List[int]:
+    class_ids: List[int] = []
+    for token in value.split(','):
+        token = token.strip()
+        if not token:
+            continue
+        try:
+            class_ids.append(int(token))
+        except ValueError:
+            continue
+    return class_ids
+
+
+TARGET_CLASS_IDS = parse_class_ids(os.environ.get("TARGET_CLASS_IDS", os.environ.get("BUILDING_CLASS_IDS", "")))
+ACCEPT_ALL_CLASSES = os.environ.get("ACCEPT_ALL_CLASSES", "false").lower() in {"1", "true", "yes", "on"}
 
 
 def load_sam_model():
@@ -151,7 +168,7 @@ def read_yolo_detection(txt_path: Path, image_width: int, image_height: int,
                     continue
 
                 # 过滤非目标类别
-                if not ACCEPT_ALL_CLASSES and class_id not in BUILDING_CLASS_IDS:
+                if not ACCEPT_ALL_CLASSES and TARGET_CLASS_IDS and class_id not in TARGET_CLASS_IDS:
                     continue
 
                 # 转换为像素坐标 (YOLO归一化坐标 → 像素坐标)
@@ -279,7 +296,7 @@ def process_image(predictor, image_path: Path, detection_dir: Path,
     det_file = detection_dir / f"{image_path.stem}.txt"
 
     if not det_file.exists():
-        return {'error': f"未找到检测结果: {det_file}"}
+        return {'warning': f"未找到检测结果(视为无目标): {det_file}"}
 
     # 读取检测结果
     detections = read_yolo_detection(det_file, w, h)
@@ -341,7 +358,7 @@ def process_image(predictor, image_path: Path, detection_dir: Path,
 def main():
     """主函数"""
     print("=" * 60)
-    print("  楼宇分割模块 V2 (修复版)")
+    print("  目标对象分割模块 V2")
     print("  修复: 使用YOLO检测框作为SAM提示")
     print("=" * 60)
 
@@ -354,6 +371,14 @@ def main():
         print(f"✗ 检测结果目录不存在: {DETECTION_DIR}")
         print(f"  请先运行: 03_rec_building_yolo.sh")
         sys.exit(1)
+
+    if ACCEPT_ALL_CLASSES:
+        print("  类别过滤: 关闭 (接受全部检测类别)")
+    else:
+        if TARGET_CLASS_IDS:
+            print(f"  类别过滤: 仅保留类别ID {TARGET_CLASS_IDS}")
+        else:
+            print("  类别过滤: 未配置 TARGET_CLASS_IDS，按全部类别处理")
 
     # 加载SAM模型
     print("\n[1/3] 加载SAMv2模型...")

@@ -20,11 +20,13 @@ import torch
 REPO_ROOT = Path("/mnt/github/map_data_processing")
 GS_REPO_DIR = REPO_ROOT / "gaussian-splatting"
 IMAGES_DIR = Path(os.environ.get("UAV_IMAGE_DIR", str(REPO_ROOT / "data" / "images")))
-COLMAP_SPARSE_DIR = REPO_ROOT / "data" / "colmap" / "sparse" / "0"
+DEFAULT_OUTPUT_DIR = REPO_ROOT / "data" / "uav3d_gpu_project" / "output"
+OUTPUT_ROOT = Path(os.environ.get("OUTPUT_DIR", str(DEFAULT_OUTPUT_DIR)))
+COLMAP_SPARSE_DIR = Path(os.environ.get("COLMAP_SPARSE_DIR", str(OUTPUT_ROOT / "colmap" / "sparse" / "0")))
 
-PROJECT_DIR = REPO_ROOT / "data" / "uav3d_gpu_project"
-DATASET_DIR = PROJECT_DIR / "data" / "gs_dataset"
-MODEL_DIR = PROJECT_DIR / "output" / "3dgs"
+PROJECT_DIR = Path(os.environ.get("PROJECT_DIR", str(OUTPUT_ROOT.parent)))
+DATASET_DIR = Path(os.environ.get("DATASET_DIR", str(PROJECT_DIR / "data" / "gs_dataset")))
+MODEL_DIR = Path(os.environ.get("GAUSSIAN_DIR", str(OUTPUT_ROOT / "3dgs")))
 
 
 def ensure_exists(path: Path, label: str) -> None:

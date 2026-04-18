@@ -25,6 +25,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 
 DEFAULT_PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
 
@@ -59,7 +61,7 @@ INDEX_DIR = TWIN_DIR / "index"
 
 SCENE_ID = os.environ.get("SCENE_ID", PROJECT_DIR.name).strip() or PROJECT_DIR.name
 VERSION = os.environ.get("TWIN_VERSION", "v1").strip() or "v1"
-CATEGORY = os.environ.get("TWIN_CATEGORY", "building").strip() or "building"
+CATEGORY = os.environ.get("TWIN_CATEGORY", "object").strip() or "object"
 
 
 def iso_now() -> str:
@@ -117,9 +119,69 @@ def build_size_from_bounds(bounds_3d: dict[str, list[float]] | None) -> dict[str
         "width": width,
         "length": length,
         "height": height,
+        "height_method": "bbox_z_extent",
         "footprint_area_est": footprint_area,
         "bbox_volume": bbox_volume,
     }
+
+
+def read_xyz_from_simple_binary_ply(ply_path: Path) -> np.ndarray | None:
+    if not ply_path.exists():
+        return None
+
+    try:
+        with open(ply_path, "rb") as f:
+            vertex_count = None
+            property_names: list[str] = []
+
+            while True:
+                raw_line = f.readline()
+                if not raw_line:
+                    return None
+                line = raw_line.decode("utf-8", errors="ignore").strip()
+
+                if line.startswith("element vertex "):
+                    vertex_count = int(line.split()[-1])
+                elif line.startswith("property "):
+                    parts = line.split()
+                    if len(parts) >= 3:
+                        property_names.append(parts[2])
+                elif line == "end_header":
+                    break
+
+            if vertex_count is None or vertex_count <= 0:
+                return None
+
+            if property_names != ["x", "y", "z"]:
+                return None
+
+            arr = np.fromfile(f, dtype=np.float32, count=vertex_count * 3)
+            if arr.size != vertex_count * 3:
+                return None
+            return arr.reshape(vertex_count, 3)
+    except Exception:
+        return None
+
+
+def compute_percentile_height_from_instance_ply(
+    gaussian_subset_ply_abs: Path | None,
+    instance_id: int,
+) -> tuple[float | None, float | None, float | None]:
+    candidate_paths: list[Path] = []
+    if gaussian_subset_ply_abs is not None:
+        candidate_paths.append(gaussian_subset_ply_abs)
+    candidate_paths.append(GROUPING_DIR / f"instance_{instance_id}.ply")
+
+    for path in candidate_paths:
+        xyz = read_xyz_from_simple_binary_ply(path)
+        if xyz is None or xyz.shape[0] == 0:
+            continue
+        z = xyz[:, 2]
+        z_p05 = float(np.percentile(z, 5))
+        z_p95 = float(np.percentile(z, 95))
+        return max(0.0, z_p95 - z_p05), z_p05, z_p95
+
+    return None, None, None
 
 
 def merge_scene_summary(scene_summary: dict[str, Any], attribute_summary: dict[str, Any]) -> dict[str, Any]:
@@ -151,6 +213,7 @@ def compute_object_attributes(
     gaussian_ply_rel = geometry_payload.get("geometries", {}).get("gaussian_subset", {}).get("ply")
     mesh_obj_rel = geometry_payload.get("geometries", {}).get("mesh", {}).get("obj")
     mesh_ply_rel = geometry_payload.get("geometries", {}).get("mesh", {}).get("ply")
+    gaussian_subset_abs = OUTPUT_DIR / gaussian_ply_rel if gaussian_ply_rel else None
 
     gaussian_count_from_info = instance_info.get("num_points")
     gaussian_count = int(gaussian_count_from_info) if gaussian_count_from_info is not None else 0
@@ -162,6 +225,22 @@ def compute_object_attributes(
 
     if mesh_vertices == 0 and mesh_ply_rel:
         mesh_vertices = read_vertex_count_from_ply(OUTPUT_DIR / mesh_ply_rel) or 0
+
+    percentile_height, z_p05, z_p95 = compute_percentile_height_from_instance_ply(
+        gaussian_subset_abs,
+        instance_id,
+    )
+
+    if size is not None:
+        size["height_bbox"] = size.get("height")
+        if percentile_height is not None:
+            size["height"] = float(percentile_height)
+            size["height_method"] = "instance_z_p95_minus_p05"
+            size["height_z_p05"] = z_p05
+            size["height_z_p95"] = z_p95
+            size["bbox_volume"] = float(max(size.get("footprint_area_est", 0.0), 0.0) * max(size["height"], 0.0))
+        else:
+            size["height_method"] = "bbox_z_extent_fallback"
 
     attributes_payload = {
         "object_id": object_id,

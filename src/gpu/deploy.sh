@@ -440,7 +440,7 @@ print_summary() {
     echo "  2. 运行COLMAP位姿估计:"
     echo "     $PROJECT_DIR/scripts/run_colmap.sh"
     echo ""
-    echo "  3. 运行楼宇检测:"
+    echo "  3. 运行目标检测:"
     echo "     $PROJECT_DIR/scripts/run_yolo.sh"
     echo ""
     echo "  4. 验证结果:"

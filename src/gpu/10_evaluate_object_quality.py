@@ -60,6 +60,12 @@ INDEX_DIR = TWIN_DIR / "index"
 SCENE_ID = os.environ.get("SCENE_ID", PROJECT_DIR.name).strip() or PROJECT_DIR.name
 VERSION = os.environ.get("TWIN_VERSION", "v1").strip() or "v1"
 
+# 通用物理对象的默认高度阈值（非建筑物阈值）
+HEIGHT_IDEAL_MIN = float(os.environ.get("QUALITY_HEIGHT_IDEAL_MIN", "0.3"))
+HEIGHT_IDEAL_MAX = float(os.environ.get("QUALITY_HEIGHT_IDEAL_MAX", "20.0"))
+HEIGHT_MIN_ACCEPT = float(os.environ.get("QUALITY_HEIGHT_MIN_ACCEPT", "0.2"))
+HEIGHT_MAX_ACCEPT = float(os.environ.get("QUALITY_HEIGHT_MAX_ACCEPT", "40.0"))
+
 
 def iso_now() -> str:
     return datetime.now().isoformat(timespec="seconds")
@@ -133,11 +139,13 @@ def score_bbox_reasonableness(width: float | None, length: float | None, height:
 def score_height_reasonableness(height: float | None) -> float:
     if height is None or height <= 0:
         return 0.0
-    if 2.0 <= height <= 80.0:
+    if HEIGHT_IDEAL_MIN <= height <= HEIGHT_IDEAL_MAX:
         return 1.0
-    if height < 2.0:
-        return clamp01(height / 2.0)
-    return clamp01(1.0 - min((height - 80.0) / 120.0, 1.0))
+    if height < HEIGHT_IDEAL_MIN:
+        return clamp01(height / max(HEIGHT_IDEAL_MIN, 1e-6))
+
+    decay_span = max(HEIGHT_MAX_ACCEPT - HEIGHT_IDEAL_MAX, 1e-6)
+    return clamp01(1.0 - min((height - HEIGHT_IDEAL_MAX) / decay_span, 1.0))
 
 
 def merge_scene_summary(scene_summary: dict[str, Any], quality_summary: dict[str, Any]) -> dict[str, Any]:
@@ -177,6 +185,7 @@ def evaluate_quality_for_object(
     width = size.get("width")
     length = size.get("length")
     height = size.get("height")
+    height_method = size.get("height_method")
 
     grouping_score = score_gaussian_count(num_gaussians)
     mesh_face_score = score_mesh_faces(num_mesh_faces)
@@ -221,9 +230,9 @@ def evaluate_quality_for_object(
             min_dim = min(width, length, height)
             if min_dim > 0 and max_dim / min_dim > 20:
                 issues.append("bbox_aspect_ratio_extreme")
-            if height < 2:
+            if height < HEIGHT_MIN_ACCEPT:
                 issues.append("height_too_low")
-            elif height > 80:
+            elif height > HEIGHT_MAX_ACCEPT:
                 issues.append("height_too_high")
 
     bounds_3d = geometry_payload.get("geometries", {}).get("bounds_3d")
@@ -250,6 +259,7 @@ def evaluate_quality_for_object(
             "is_fallback_mesh": is_fallback_mesh,
             "mesh_is_watertight": existing_quality.get("evidence", {}).get("mesh_is_watertight"),
             "bounds_3d": bounds_3d,
+            "height_method": height_method,
             "instance_info_present": bool(instance_info),
             "mesh_info_present": bool(mesh_info),
         },

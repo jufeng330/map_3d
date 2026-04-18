@@ -9,9 +9,11 @@ from shapely.geometry import Polygon
 from shapely.validation import make_valid
 from pathlib import Path
 
-PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
-MASK_DIR = PROJECT_DIR / "output" / "segmentation"
-OUTPUT_DIR = PROJECT_DIR / "output" / "vectors"
+DEFAULT_OUTPUT_ROOT = "/mnt/github/map_data_processing/data/uav3d_gpu_project/output"
+
+OUTPUT_ROOT = Path(os.environ.get("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT))
+MASK_DIR = Path(os.environ.get("MASK_DIR", str(OUTPUT_ROOT / "segmentation")))
+OUTPUT_DIR = Path(os.environ.get("VECTORS_DIR", str(OUTPUT_ROOT / "vectors")))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 def mask_to_polygon(mask_path):

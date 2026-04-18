@@ -3,9 +3,12 @@
 
 set -euo pipefail
 
-PROJECT_DIR="/mnt/github/map_data_processing/data"
-IMAGE_DIR="${UAV_IMAGE_DIR:-$PROJECT_DIR/images}"
-COLMAP_DIR=$PROJECT_DIR/colmap
+DEFAULT_IMAGE_DIR="/mnt/github/map_data_processing/data/images"
+DEFAULT_OUTPUT_DIR="/mnt/github/map_data_processing/data/uav3d_gpu_project/output"
+
+IMAGE_DIR="${UAV_IMAGE_DIR:-$DEFAULT_IMAGE_DIR}"
+OUTPUT_ROOT="${OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
+COLMAP_DIR="${COLMAP_DIR:-$OUTPUT_ROOT/colmap}"
 
 if [ ! -d "$IMAGE_DIR" ]; then
     echo "错误: 输入影像目录不存在: $IMAGE_DIR"

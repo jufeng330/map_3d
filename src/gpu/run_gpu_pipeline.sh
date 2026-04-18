@@ -23,7 +23,7 @@ usage() {
 步骤编号:
   1: COLMAP GPU 重建
   2: 3DGS 训练
-  3: YOLO 建筑检测
+  3: YOLO 目标检测
   4: SAM 分割（按 mode 自动选 vr/basic 版本）
   5: 矢量化（按 mode 自动选 vr/basic 版本）
   6: Gaussian 实例分组
@@ -55,40 +55,47 @@ join_path() {
     python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]) / sys.argv[2])' "$1" "$2"
 }
 
-ensure_parent_dir_exists() {
-    local target_path="$1"
-    local parent_dir
-    parent_dir="$(dirname "$target_path")"
-    if [[ ! -d "$parent_dir" ]]; then
-        echo "错误: 上级目录不存在: $parent_dir"
-        exit 1
-    fi
-}
-
 normalize_output_dir() {
     local raw_output_dir="$1"
     if [[ -n "$raw_output_dir" ]]; then
-        ensure_parent_dir_exists "$raw_output_dir"
+        mkdir -p "$raw_output_dir"
         resolve_path "$raw_output_dir"
         return
     fi
-    derive_output_root "$IMAGE_DIR"
+    local derived_output_dir
+    derived_output_dir="$(derive_output_root "$IMAGE_DIR")"
+    mkdir -p "$derived_output_dir"
+    resolve_path "$derived_output_dir"
 }
 
 export_pipeline_dirs() {
     OUTPUT_DIR="$(normalize_output_dir "$OUTPUT_DIR")"
-    PROJECT_DIR="$(join_path "$OUTPUT_DIR" "gpu_project")"
+    PROJECT_DIR="$(dirname "$OUTPUT_DIR")"
     COLMAP_DIR="$(join_path "$OUTPUT_DIR" "colmap")"
     GAUSSIAN_DIR="$(join_path "$OUTPUT_DIR" "3dgs")"
     DETECTION_DIR="$(join_path "$OUTPUT_DIR" "detection")"
-    SEGMENTATION_DIR="$(join_path "$OUTPUT_DIR" "segmentation")"
-    VECTORS_DIR="$(join_path "$OUTPUT_DIR" "vectors")"
+
+    if [[ "$MODE" == "vr" ]]; then
+        SEGMENTATION_DIR="$(join_path "$OUTPUT_DIR" "segmentation_vr")"
+        VECTORS_DIR="$(join_path "$OUTPUT_DIR" "vectors_vr")"
+    else
+        SEGMENTATION_DIR="$(join_path "$OUTPUT_DIR" "segmentation")"
+        VECTORS_DIR="$(join_path "$OUTPUT_DIR" "vectors")"
+    fi
+
     GROUPING_DIR="$(join_path "$OUTPUT_DIR" "grouping")"
     MESH_DIR="$(join_path "$OUTPUT_DIR" "mesh")"
     TWIN_DIR="$(join_path "$OUTPUT_DIR" "twin")"
+    DETECTION_LABEL_DIR="$(join_path "$DETECTION_DIR" "predict/labels")"
+    COLMAP_SPARSE_DIR="$(join_path "$COLMAP_DIR" "sparse/0")"
 
     export OUTPUT_DIR PROJECT_DIR COLMAP_DIR GAUSSIAN_DIR DETECTION_DIR
     export SEGMENTATION_DIR VECTORS_DIR GROUPING_DIR MESH_DIR TWIN_DIR
+    export MASK_DIR="$SEGMENTATION_DIR"
+    export DETECTION_LABEL_DIR COLMAP_SPARSE_DIR
+
+    mkdir -p "$OUTPUT_DIR" "$COLMAP_DIR" "$GAUSSIAN_DIR" "$DETECTION_DIR" \
+        "$SEGMENTATION_DIR" "$VECTORS_DIR" "$GROUPING_DIR" "$MESH_DIR" "$TWIN_DIR"
 }
 
 print_pipeline_dirs() {
@@ -103,6 +110,41 @@ print_pipeline_dirs() {
     echo "GROUPING_DIR: $GROUPING_DIR"
     echo "MESH_DIR: $MESH_DIR"
     echo "TWIN_DIR: $TWIN_DIR"
+}
+
+validate_step_output() {
+    local step_id="$1"
+
+    case "$step_id" in
+        3)
+            if [[ ! -d "$DETECTION_DIR/predict" ]]; then
+                echo "错误: Step 3 未生成检测目录: $DETECTION_DIR/predict"
+                exit 1
+            fi
+            ;;
+        4)
+            local combined_count
+            combined_count="$(python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); print(len(list(p.glob("*_combined_mask.png"))))' "$SEGMENTATION_DIR")"
+            if [[ "$combined_count" == "0" ]]; then
+                echo "错误: Step 4 未生成任何 combined mask: $SEGMENTATION_DIR"
+                exit 1
+            fi
+            ;;
+        6)
+            local grouping_file
+            grouping_file="$GROUPING_DIR/grouping_stats.json"
+            if [[ ! -f "$grouping_file" ]]; then
+                echo "错误: Step 6 缺少输出文件: $grouping_file"
+                exit 1
+            fi
+            local matched_count
+            matched_count="$(python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p,"r",encoding="utf-8")); print(int(d.get("matched_mask_count",0)))' "$grouping_file")"
+            if [[ "$matched_count" == "0" ]]; then
+                echo "错误: Step 6 matched_mask_count=0，分组结果无效，请检查检测/分割与相机匹配"
+                exit 1
+            fi
+            ;;
+    esac
 }
 
 
@@ -191,6 +233,7 @@ run_step_if_selected() {
 
     if (( step_id >= FROM_STEP && step_id <= TO_STEP )); then
         run_step "$step_name" "$@"
+        validate_step_output "$step_id"
     else
         echo "[SKIP] Step $step_id: $step_name"
     fi
@@ -210,14 +253,14 @@ echo "步骤范围: $FROM_STEP -> $TO_STEP"
 
 run_step_if_selected 1 "COLMAP GPU 重建" bash "$SCRIPT_DIR/01_colman_v2.sh"
 run_step_if_selected 2 "3DGS 训练（官方 gaussian-splatting）" python "$SCRIPT_DIR/02_train_gsplat_v3.py" --iterations "$ITERATIONS" --gpu-id "$GPU_ID"
-run_step_if_selected 3 "YOLO 建筑检测" bash "$SCRIPT_DIR/03_rec_building_yolo.sh"
+run_step_if_selected 3 "YOLO 目标检测" bash "$SCRIPT_DIR/03_rec_building_yolo.sh"
 
 if [[ "$MODE" == "vr" ]]; then
     run_step_if_selected 4 "SAM 分割（VR）" python "$SCRIPT_DIR/04_rec_building_segmentation_VR.py"
-    run_step_if_selected 5 "矢量化（VR）" python "$SCRIPT_DIR/05_generate_vectors_VR.py"
+    run_step_if_selected 5 "目标对象矢量化（VR）" python "$SCRIPT_DIR/05_generate_vectors_VR.py"
 else
     run_step_if_selected 4 "SAM 分割（基础）" python "$SCRIPT_DIR/04_rec_building_segmentation.py"
-    run_step_if_selected 5 "矢量化（基础）" python "$SCRIPT_DIR/05_generate_vectors.py"
+    run_step_if_selected 5 "目标对象矢量化（基础）" python "$SCRIPT_DIR/05_generate_vectors.py"
 fi
 
 run_step_if_selected 6 "Gaussian 实例分组" python "$SCRIPT_DIR/06_gaussian_grouping.py"

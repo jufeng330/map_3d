@@ -62,7 +62,7 @@ EXPORTS_DIR = TWIN_DIR / "exports"
 
 SCENE_ID = os.environ.get("SCENE_ID", PROJECT_DIR.name).strip() or PROJECT_DIR.name
 VERSION = os.environ.get("TWIN_VERSION", "v1").strip() or "v1"
-CATEGORY = os.environ.get("TWIN_CATEGORY", "building").strip() or "building"
+CATEGORY = os.environ.get("TWIN_CATEGORY", "object").strip() or "object"
 
 
 def iso_now() -> str:
@@ -97,7 +97,7 @@ def relative_to_output(path: Path | None) -> str | None:
 
 
 def object_id_from_instance(instance_id: int) -> str:
-    return f"bldg-{instance_id:06d}"
+    return f"obj-{instance_id:06d}"
 
 
 def build_bounds_3d(instance_info: dict[str, Any]) -> dict[str, list[float]] | None:
@@ -154,7 +154,7 @@ def build_object_payload(object_id: str, instance_id: int, created_at: str) -> d
         "scene_id": SCENE_ID,
         "category": CATEGORY,
         "category_confidence": None,
-        "name": f"Building {instance_id}",
+        "name": f"Object {instance_id}",
         "status": "active",
         "source": {
             "grouping_method": "gaussian_grouping_vote",

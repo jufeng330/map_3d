@@ -56,7 +56,7 @@ GAUSSIAN_DIR = resolve_path("GAUSSIAN_DIR", PROJECT_DIR / "output" / "3dgs")
 DEFAULT_OUTPUT_ROOT = derive_output_root(GAUSSIAN_DIR, PROJECT_DIR / "output")
 OUTPUT_ROOT = resolve_path("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT)
 MASK_DIR = resolve_path("MASK_DIR", OUTPUT_ROOT / "segmentation")
-COLMAP_DIR = resolve_path("COLMAP_DIR", DEFAULT_COLMAP_DIR)
+COLMAP_DIR = resolve_path("COLMAP_SPARSE_DIR", resolve_path("COLMAP_DIR", DEFAULT_COLMAP_DIR))
 OUTPUT_DIR = resolve_path("GROUPING_DIR", OUTPUT_ROOT / "grouping")
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 

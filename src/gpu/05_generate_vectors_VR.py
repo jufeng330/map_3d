@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-# generate_vectors_vr.py - 矢量生成模块 V2 (修复版)
+# generate_vectors_vr.py - 目标对象矢量生成模块 V3
 #
 # 修复内容:
 # 1. 集成三维数据源（高斯场/点云）获取高度信息
-# 2. 添加高度、层数、建筑面积等三维属性
+# 2. 添加高度、体量、面积等三维属性
 # 3. 支持从图像EXIF获取真实坐标系
-# 4. 输出全场景矢量 + 楼宇专项矢量
+# 4. 输出目标对象矢量结果
 #
 # 输入:
 #   - 分割掩码 (2D轮廓)
 #   - 高斯场/点云数据 (三维坐标)
 #   - 原始影像 (GPS/EXIF信息)
 # 输出:
-#   - 全场景矢量 (.shp/.geojson)
-#   - 楼宇矢量 (.shp/.geojson，含三维属性)
+#   - 目标对象矢量 (.shp/.geojson，含三维属性)
 #
 # 技术方案对齐:
 #   - 数据源: 三维点云/高斯场 → ✅ 正确
@@ -22,6 +21,7 @@
 
 import os
 import json
+import re
 import cv2
 import numpy as np
 import geopandas as gpd
@@ -31,12 +31,17 @@ from shapely.geometry import Polygon, MultiPolygon, mapping
 from shapely.validation import make_valid
 
 # 路径配置
-PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
-IMAGE_DIR = Path(os.environ.get("UAV_IMAGE_DIR", "/mnt/github/map_data_processing/data/images"))
-MASK_DIR = PROJECT_DIR / "output" / "segmentation_vr"
-GAUSSIAN_DIR = PROJECT_DIR / "output" / "3dgs"
-OUTPUT_DIR = PROJECT_DIR / "output" / "vectors_vr"
+DEFAULT_IMAGE_DIR = "/mnt/github/map_data_processing/data/images"
+DEFAULT_OUTPUT_ROOT = "/mnt/github/map_data_processing/data/uav3d_gpu_project/output"
+
+IMAGE_DIR = Path(os.environ.get("UAV_IMAGE_DIR", DEFAULT_IMAGE_DIR))
+OUTPUT_ROOT = Path(os.environ.get("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT))
+MASK_DIR = Path(os.environ.get("MASK_DIR", str(OUTPUT_ROOT / "segmentation_vr")))
+GAUSSIAN_DIR = Path(os.environ.get("GAUSSIAN_DIR", str(OUTPUT_ROOT / "3dgs")))
+OUTPUT_DIR = Path(os.environ.get("VECTORS_DIR", str(OUTPUT_ROOT / "vectors_vr")))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+MIN_PIXEL_AREA = float(os.environ.get("VECTOR_MIN_PIXEL_AREA", "100"))
+WRITE_LEGACY_BUILDING_FILES = os.environ.get("VECTOR_WRITE_LEGACY_BUILDING_FILES", "false").lower() in {"1", "true", "yes", "on"}
 
 # 坐标系统配置
 DEFAULT_CRS = "EPSG:4326"  # WGS84 (默认)
@@ -231,7 +236,68 @@ def estimate_scene_bounds(image_dir: Path, gaussian_data: Dict = None) -> Dict:
     }
 
 
-def mask_to_polygon_2d(mask_path: Path, min_area: float = 100) -> List[Polygon]:
+def extract_polygons_from_binary(binary_mask: np.ndarray, min_area: float) -> List[Dict]:
+    contours, _ = cv2.findContours(binary_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    polygons = []
+    for contour in contours:
+        if len(contour) < 3:
+            continue
+        coords = contour.squeeze().tolist()
+        if isinstance(coords[0], int):
+            coords = [coords]
+        if len(coords) < 3:
+            continue
+        try:
+            poly = Polygon(coords)
+            if not poly.is_valid:
+                poly = make_valid(poly)
+            geoms = []
+            if isinstance(poly, Polygon):
+                geoms = [poly]
+            elif isinstance(poly, MultiPolygon):
+                geoms = list(poly.geoms)
+            elif hasattr(poly, "geoms"):
+                geoms = [g for g in poly.geoms if isinstance(g, Polygon)]
+            geoms = [g for g in geoms if g.area > min_area]
+            for geom in geoms:
+                polygons.append({
+                    "polygon": geom,
+                    "pixel_area": float(geom.area),
+                })
+        except Exception:
+            continue
+    return polygons
+
+
+def parse_mask_metadata(mask_path: Path) -> Dict:
+    base = mask_path.stem
+    if base.endswith("_combined_mask"):
+        return {
+            "image_id": base.replace("_combined_mask", ""),
+            "det_id": None,
+            "object_class": "unknown",
+            "det_confidence": None,
+            "is_combined": True,
+        }
+    match = re.match(r"(DJI_\d+)_det(\d+)_(.*)_conf([0-9.]+)_mask", base)
+    if not match:
+        return {
+            "image_id": base,
+            "det_id": None,
+            "object_class": "unknown",
+            "det_confidence": None,
+            "is_combined": False,
+        }
+    return {
+        "image_id": match.group(1),
+        "det_id": int(match.group(2)),
+        "object_class": match.group(3),
+        "det_confidence": float(match.group(4)),
+        "is_combined": False,
+    }
+
+
+def mask_to_polygon_2d(mask_path: Path, min_area: float = 100) -> List[Dict]:
     """
     从2D掩码提取多边形轮廓
 
@@ -246,23 +312,21 @@ def mask_to_polygon_2d(mask_path: Path, min_area: float = 100) -> List[Polygon]:
     if mask is None:
         return []
 
-    _, binary = cv2.threshold(mask, 127, 255, cv2.THRESH_BINARY)
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    is_combined = mask_path.name.endswith("_combined_mask.png")
+    if is_combined:
+        polygons = []
+        instance_ids = [int(v) for v in np.unique(mask) if v > 0]
+        for instance_id in instance_ids:
+            binary = np.where(mask == instance_id, 255, 0).astype(np.uint8)
+            for record in extract_polygons_from_binary(binary, min_area):
+                record["instance_local_id"] = instance_id
+                polygons.append(record)
+        return polygons
 
-    polygons = []
-    for contour in contours:
-        if len(contour) >= 3:
-            coords = contour.squeeze().tolist()
-            if isinstance(coords[0], int):  # 单点情况
-                coords = [coords]
-            if len(coords) >= 3:
-                try:
-                    poly = Polygon(coords)
-                    if poly.is_valid and poly.area > min_area:
-                        polygons.append(poly)
-                except Exception:
-                    continue
-
+    binary = np.where(mask > 0, 255, 0).astype(np.uint8)
+    polygons = extract_polygons_from_binary(binary, min_area)
+    for record in polygons:
+        record["instance_local_id"] = 1
     return polygons
 
 
@@ -301,7 +365,7 @@ def transform_pixel_to_world(polygon: Polygon, image_width: int, image_height: i
 
 def calculate_3d_attributes(polygon: Polygon, gaussian_data: Dict,
                             scene_bounds: List[float], image_width: int,
-                            image_height: int) -> Dict:
+                            image_height: int, has_gps: bool) -> Dict:
     """
     计算三维属性：高度、面积、估算层数
 
@@ -318,6 +382,7 @@ def calculate_3d_attributes(polygon: Polygon, gaussian_data: Dict,
     attributes = {
         'height_m': 0.0,
         'area_m2': 0.0,
+        'area_unit': 'm2' if has_gps else 'local_unit2',
         'floors': 0,
         'volume_m3': 0.0
     }
@@ -345,21 +410,26 @@ def calculate_3d_attributes(polygon: Polygon, gaussian_data: Dict,
     from shapely.geometry import Point
     pixel_poly = Polygon(pixel_coords)
 
-    # 使用高斯场点云的相对高度
     z_values = xyz[:, 2]
     if len(z_values) > 0:
-        # 估算最高点高度 (相对于场景最低点)
-        min_z = np.min(z_values)
-        max_z = np.max(z_values)
-        height_range = max_z - min_z
+        bounds = polygon.bounds
+        in_bbox = (
+            (xyz[:, 0] >= bounds[0]) & (xyz[:, 0] <= bounds[2]) &
+            (xyz[:, 1] >= bounds[1]) & (xyz[:, 1] <= bounds[3])
+        )
+        subset = xyz[in_bbox][:, 2]
+        z_source = subset if len(subset) >= 20 else z_values
+        z_low = float(np.percentile(z_source, 5))
+        z_high = float(np.percentile(z_source, 95))
+        attributes['height_m'] = max(0.0, z_high - z_low)
 
-        # 简化：使用高斯场的Z值范围估算建筑高度
-        # 实际应该使用更精确的方法
-        attributes['height_m'] = height_range * 0.3  # 估算
-
-    # 计算面积 (使用世界坐标)
-    # 需要考虑坐标系
-    attributes['area_m2'] = polygon.area * 111000 * 111000  # 粗略转换 (度→米)
+    if has_gps:
+        center_lat = polygon.centroid.y
+        meters_per_deg_lat = 111320.0
+        meters_per_deg_lon = 111320.0 * np.cos(np.radians(center_lat))
+        attributes['area_m2'] = float(polygon.area * meters_per_deg_lat * meters_per_deg_lon)
+    else:
+        attributes['area_m2'] = float(polygon.area)
 
     # 估算层数 (假设每层3米)
     if attributes['height_m'] > 0:
@@ -388,10 +458,11 @@ def process_mask_file(mask_path: Path, gaussian_data: Dict, scene_info: Dict,
     """
     features = []
 
-    # 提取2D多边形
-    polygons_2d = mask_to_polygon_2d(mask_path)
+    meta = parse_mask_metadata(mask_path)
+    polygon_records = mask_to_polygon_2d(mask_path, min_area=MIN_PIXEL_AREA)
 
-    for poly_2d in polygons_2d:
+    for record in polygon_records:
+        poly_2d = record['polygon']
         # 转换为世界坐标
         poly_world = transform_pixel_to_world(
             poly_2d, image_width, image_height, scene_info['bounds']
@@ -401,21 +472,37 @@ def process_mask_file(mask_path: Path, gaussian_data: Dict, scene_info: Dict,
         if not poly_world.is_valid:
             poly_world = make_valid(poly_world)
 
-        # 计算三维属性
-        attrs = calculate_3d_attributes(
-            poly_world, gaussian_data, scene_info['bounds'],
-            image_width, image_height
-        )
+        world_geoms = []
+        if isinstance(poly_world, Polygon):
+            world_geoms = [poly_world]
+        elif isinstance(poly_world, MultiPolygon):
+            world_geoms = list(poly_world.geoms)
+        elif hasattr(poly_world, "geoms"):
+            world_geoms = [g for g in poly_world.geoms if isinstance(g, Polygon)]
 
-        # 创建要素
-        feature = {
-            'geometry': poly_world,
-            'source_file': mask_path.name,
-            'pixel_area': poly_2d.area,
-            **attrs
-        }
+        if not world_geoms:
+            continue
 
-        features.append(feature)
+        for world_geom in world_geoms:
+            attrs = calculate_3d_attributes(
+                world_geom, gaussian_data, scene_info['bounds'],
+                image_width, image_height, scene_info['has_gps']
+            )
+
+            feature = {
+                'geometry': world_geom,
+                'source_file': mask_path.name,
+                'image_id': meta['image_id'],
+                'det_id': meta['det_id'],
+                'instance_local_id': record['instance_local_id'],
+                'object_class': meta['object_class'],
+                'det_confidence': meta['det_confidence'],
+                'is_combined_mask': meta['is_combined'],
+                'pixel_area': record['pixel_area'],
+                **attrs
+            }
+
+            features.append(feature)
 
     return features
 
@@ -423,8 +510,8 @@ def process_mask_file(mask_path: Path, gaussian_data: Dict, scene_info: Dict,
 def generate_vectors():
     """主处理流程"""
     print("=" * 60)
-    print("  矢量生成模块 V2 (修复版)")
-    print("  修复: 集成三维数据源，提取三维属性")
+    print("  目标对象矢量生成模块 V3")
+    print("  优化: 兼容 combined mask 实例标签，提升矢量可用性")
     print("=" * 60)
 
     # 1. 加载高斯场数据
@@ -451,8 +538,16 @@ def generate_vectors():
 
     # 3. 查找掩码文件
     print("\n[3/4] 查找分割掩码...")
-    mask_files = list(MASK_DIR.glob("*_mask.png")) + list(MASK_DIR.glob("*_combined_mask.png"))
+    use_combined_only = os.environ.get("VECTOR_USE_COMBINED_ONLY", "false").lower() in {"1", "true", "yes", "on"}
+    if use_combined_only:
+        mask_files = list(MASK_DIR.glob("*_combined_mask.png"))
+    else:
+        mask_files = list(MASK_DIR.glob("*_det*_mask.png"))
     print(f"  找到 {len(mask_files)} 个掩码文件")
+    if use_combined_only:
+        print("  掩码模式: 仅使用 combined mask (避免重复计数)")
+    else:
+        print("  掩码模式: 使用单实例 mask")
 
     if not mask_files:
         print("  错误: 未找到分割掩码")
@@ -505,19 +600,29 @@ def generate_vectors():
         gdf['id'] = range(1, len(gdf) + 1)
 
         # 重新排序列
-        columns_order = ['id', 'geometry', 'source_file', 'height_m', 'floors',
+        columns_order = ['id', 'geometry', 'source_file', 'image_id', 'det_id', 'instance_local_id',
+                        'object_class', 'det_confidence', 'height_m', 'floors',
+                        'area_unit',
                         'area_m2', 'volume_m3', 'pixel_area']
         gdf = gdf[[c for c in columns_order if c in gdf.columns]]
 
         # 保存SHP格式
-        shp_path = OUTPUT_DIR / "building_vectors.shp"
+        shp_path = OUTPUT_DIR / "object_vectors.shp"
         gdf.to_file(str(shp_path), encoding='utf-8')
         print(f"  ✓ Shapefile: {shp_path}")
 
         # 保存GeoJSON格式
-        geojson_path = OUTPUT_DIR / "building_vectors.geojson"
+        geojson_path = OUTPUT_DIR / "object_vectors.geojson"
         gdf.to_file(str(geojson_path), driver='GeoJSON', encoding='utf-8')
         print(f"  ✓ GeoJSON: {geojson_path}")
+
+        if WRITE_LEGACY_BUILDING_FILES:
+            legacy_shp_path = OUTPUT_DIR / "building_vectors.shp"
+            legacy_geojson_path = OUTPUT_DIR / "building_vectors.geojson"
+            gdf.to_file(str(legacy_shp_path), encoding='utf-8')
+            gdf.to_file(str(legacy_geojson_path), driver='GeoJSON', encoding='utf-8')
+            print(f"  兼容输出: {legacy_shp_path}")
+            print(f"  兼容输出: {legacy_geojson_path}")
 
         # 输出统计
         print("\n" + "=" * 60)
@@ -539,7 +644,10 @@ def generate_vectors():
             'total_features': len(gdf),
             'crs': scene_info['crs'],
             'has_gps': scene_info['has_gps'],
+            'min_pixel_area': MIN_PIXEL_AREA,
+            'write_legacy_building_files': WRITE_LEGACY_BUILDING_FILES,
             'columns': list(gdf.columns),
+            'class_distribution': gdf['object_class'].value_counts().to_dict() if 'object_class' in gdf else {},
             'statistics': {
                 'height': {'min': float(gdf['height_m'].min()) if 'height_m' in gdf else 0,
                           'max': float(gdf['height_m'].max()) if 'height_m' in gdf else 0},

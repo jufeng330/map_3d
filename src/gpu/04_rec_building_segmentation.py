@@ -11,9 +11,12 @@ from pathlib import Path
 # 优先GPU
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-PROJECT_DIR = Path("/mnt/github/map_data_processing/data/uav3d_gpu_project")
-IMAGE_DIR = Path(os.environ.get("UAV_IMAGE_DIR", "/mnt/github/map_data_processing/data/images"))
-OUTPUT_DIR = PROJECT_DIR / "output" / "segmentation"
+DEFAULT_IMAGE_DIR = "/mnt/github/map_data_processing/data/images"
+DEFAULT_OUTPUT_ROOT = "/mnt/github/map_data_processing/data/uav3d_gpu_project/output"
+
+IMAGE_DIR = Path(os.environ.get("UAV_IMAGE_DIR", DEFAULT_IMAGE_DIR))
+OUTPUT_ROOT = Path(os.environ.get("OUTPUT_DIR", DEFAULT_OUTPUT_ROOT))
+OUTPUT_DIR = Path(os.environ.get("SEGMENTATION_DIR", str(OUTPUT_ROOT / "segmentation")))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 def load_sam_model():
@@ -68,7 +71,7 @@ def segment_image(predictor, image_path, output_path):
 # 主流程
 if __name__ == "__main__":
     print("=" * 50)
-    print("  SAM楼宇分割 (GPU模式)")
+    print("  SAM目标对象分割 (GPU模式)")
     print("=" * 50)
 
     predictor = load_sam_model()
