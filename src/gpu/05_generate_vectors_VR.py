@@ -42,6 +42,7 @@ OUTPUT_DIR = Path(os.environ.get("VECTORS_DIR", str(OUTPUT_ROOT / "vectors_vr"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 MIN_PIXEL_AREA = float(os.environ.get("VECTOR_MIN_PIXEL_AREA", "100"))
 WRITE_LEGACY_BUILDING_FILES = os.environ.get("VECTOR_WRITE_LEGACY_BUILDING_FILES", "false").lower() in {"1", "true", "yes", "on"}
+WRITE_COARSE_HEIGHT = os.environ.get("VECTOR_WRITE_COARSE_HEIGHT", "false").lower() in {"1", "true", "yes", "on"}
 
 # 坐标系统配置
 DEFAULT_CRS = "EPSG:4326"  # WGS84 (默认)
@@ -380,11 +381,13 @@ def calculate_3d_attributes(polygon: Polygon, gaussian_data: Dict,
         dict: 三维属性
     """
     attributes = {
-        'height_m': 0.0,
+        'height_m': None,
+        'height_source': 'deferred_to_step9',
+        'height_reliable': False,
         'area_m2': 0.0,
         'area_unit': 'm2' if has_gps else 'local_unit2',
-        'floors': 0,
-        'volume_m3': 0.0
+        'floors': None,
+        'volume_m3': None
     }
 
     if gaussian_data is None or gaussian_data['xyz'] is None:
@@ -392,36 +395,20 @@ def calculate_3d_attributes(polygon: Polygon, gaussian_data: Dict,
 
     xyz = gaussian_data['xyz']
 
-    # 将多边形边界转换为像素坐标
-    min_x, min_y, max_x, max_y = scene_bounds
-    scale_x = image_width / (max_x - min_x) if max_x != min_x else 1
-    scale_y = image_height / (max_y - min_y) if max_y != min_y else 1
-
-    # 获取多边形像素边界
-    poly_coords = list(polygon.exterior.coords)
-    pixel_coords = []
-    for wx, wy in poly_coords:
-        px = (wx - min_x) * scale_x
-        py = (max_y - wy) * scale_y
-        pixel_coords.append((px, py))
-
-    # 在像素坐标中找到多边形内的高度点
-    # 这是简化版本，实际应该使用相机投影
-    from shapely.geometry import Point
-    pixel_poly = Polygon(pixel_coords)
-
-    z_values = xyz[:, 2]
-    if len(z_values) > 0:
-        bounds = polygon.bounds
-        in_bbox = (
-            (xyz[:, 0] >= bounds[0]) & (xyz[:, 0] <= bounds[2]) &
-            (xyz[:, 1] >= bounds[1]) & (xyz[:, 1] <= bounds[3])
-        )
-        subset = xyz[in_bbox][:, 2]
-        z_source = subset if len(subset) >= 20 else z_values
-        z_low = float(np.percentile(z_source, 5))
-        z_high = float(np.percentile(z_source, 95))
-        attributes['height_m'] = max(0.0, z_high - z_low)
+    if WRITE_COARSE_HEIGHT:
+        z_values = xyz[:, 2]
+        if len(z_values) > 0:
+            bounds = polygon.bounds
+            in_bbox = (
+                (xyz[:, 0] >= bounds[0]) & (xyz[:, 0] <= bounds[2]) &
+                (xyz[:, 1] >= bounds[1]) & (xyz[:, 1] <= bounds[3])
+            )
+            subset = xyz[in_bbox][:, 2]
+            z_source = subset if len(subset) >= 20 else z_values
+            z_low = float(np.percentile(z_source, 5))
+            z_high = float(np.percentile(z_source, 95))
+            attributes['height_m'] = max(0.0, z_high - z_low)
+            attributes['height_source'] = 'coarse_bbox_from_gaussian'
 
     if has_gps:
         center_lat = polygon.centroid.y
@@ -432,11 +419,12 @@ def calculate_3d_attributes(polygon: Polygon, gaussian_data: Dict,
         attributes['area_m2'] = float(polygon.area)
 
     # 估算层数 (假设每层3米)
-    if attributes['height_m'] > 0:
+    if isinstance(attributes['height_m'], (int, float)) and attributes['height_m'] > 0:
         attributes['floors'] = max(1, int(attributes['height_m'] / 3))
 
     # 计算体积
-    attributes['volume_m3'] = attributes['area_m2'] * attributes['height_m']
+    if isinstance(attributes['height_m'], (int, float)):
+        attributes['volume_m3'] = attributes['area_m2'] * attributes['height_m']
 
     return attributes
 
@@ -602,9 +590,21 @@ def generate_vectors():
         # 重新排序列
         columns_order = ['id', 'geometry', 'source_file', 'image_id', 'det_id', 'instance_local_id',
                         'object_class', 'det_confidence', 'height_m', 'floors',
-                        'area_unit',
+                        'height_source', 'height_reliable', 'area_unit',
                         'area_m2', 'volume_m3', 'pixel_area']
         gdf = gdf[[c for c in columns_order if c in gdf.columns]]
+
+        height_values = []
+        if 'height_m' in gdf.columns:
+            for value in gdf['height_m'].tolist():
+                if isinstance(value, (int, float, np.floating)) and not np.isnan(value):
+                    height_values.append(float(value))
+
+        area_values = []
+        if 'area_m2' in gdf.columns:
+            for value in gdf['area_m2'].tolist():
+                if isinstance(value, (int, float, np.floating)) and not np.isnan(value):
+                    area_values.append(float(value))
 
         # 保存SHP格式
         shp_path = OUTPUT_DIR / "object_vectors.shp"
@@ -631,10 +631,12 @@ def generate_vectors():
         print(f"  要素数量: {len(gdf)}")
         print(f"  坐标系统: {scene_info['crs']}")
 
-        if 'height_m' in gdf.columns and gdf['height_m'].max() > 0:
-            print(f"  高度范围: {gdf['height_m'].min():.1f}m - {gdf['height_m'].max():.1f}m")
-        if 'area_m2' in gdf.columns and gdf['area_m2'].max() > 0:
-            print(f"  面积范围: {gdf['area_m2'].min():.1f}m² - {gdf['area_m2'].max():.1f}m²")
+        if height_values and max(height_values) > 0:
+            print(f"  高度范围: {min(height_values):.1f}m - {max(height_values):.1f}m")
+        else:
+            print("  高度范围: N/A (最终高度以 Step9 为准)")
+        if area_values and max(area_values) > 0:
+            print(f"  面积范围: {min(area_values):.1f}m² - {max(area_values):.1f}m²")
 
         print(f"  输出目录: {OUTPUT_DIR}")
         print("=" * 60)
@@ -646,13 +648,20 @@ def generate_vectors():
             'has_gps': scene_info['has_gps'],
             'min_pixel_area': MIN_PIXEL_AREA,
             'write_legacy_building_files': WRITE_LEGACY_BUILDING_FILES,
+            'write_coarse_height': WRITE_COARSE_HEIGHT,
+            'height_guidance': 'Final object height is computed in Step9 from instance point cloud percentiles (P95-P05).',
             'columns': list(gdf.columns),
             'class_distribution': gdf['object_class'].value_counts().to_dict() if 'object_class' in gdf else {},
+            'height_source_distribution': gdf['height_source'].value_counts().to_dict() if 'height_source' in gdf else {},
             'statistics': {
-                'height': {'min': float(gdf['height_m'].min()) if 'height_m' in gdf else 0,
-                          'max': float(gdf['height_m'].max()) if 'height_m' in gdf else 0},
-                'area': {'min': float(gdf['area_m2'].min()) if 'area_m2' in gdf else 0,
-                        'max': float(gdf['area_m2'].max()) if 'area_m2' in gdf else 0}
+                'height': {
+                    'min': float(min(height_values)) if height_values else None,
+                    'max': float(max(height_values)) if height_values else None,
+                },
+                'area': {
+                    'min': float(min(area_values)) if area_values else None,
+                    'max': float(max(area_values)) if area_values else None,
+                }
             }
         }
 
