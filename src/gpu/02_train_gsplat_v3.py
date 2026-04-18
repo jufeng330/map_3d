@@ -25,7 +25,7 @@ OUTPUT_ROOT = Path(os.environ.get("OUTPUT_DIR", str(DEFAULT_OUTPUT_DIR)))
 COLMAP_SPARSE_DIR = Path(os.environ.get("COLMAP_SPARSE_DIR", str(OUTPUT_ROOT / "colmap" / "sparse" / "0")))
 
 PROJECT_DIR = Path(os.environ.get("PROJECT_DIR", str(OUTPUT_ROOT.parent)))
-DATASET_DIR = Path(os.environ.get("DATASET_DIR", str(PROJECT_DIR / "data" / "gs_dataset")))
+DATASET_DIR = Path(os.environ.get("DATASET_DIR", str(OUTPUT_ROOT / "gs_dataset")))
 MODEL_DIR = Path(os.environ.get("GAUSSIAN_DIR", str(OUTPUT_ROOT / "3dgs")))
 
 

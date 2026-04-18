@@ -19,6 +19,7 @@ usage() {
                 basic:使用 04_rec_building_segmentation.py + 05_generate_vectors.py
   --from-step   起始步骤编号，默认 1
   --to-step     结束步骤编号，默认 11
+  --clean-step-outputs  每步执行前是否清理该步输出（1/0，默认 1）
 
 步骤编号:
   1: COLMAP GPU 重建
@@ -42,6 +43,7 @@ GPU_ID=0
 MODE="vr"
 FROM_STEP=1
 TO_STEP=11
+CLEAN_STEP_OUTPUTS=1
 
 resolve_path() {
     python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "$1"
@@ -178,6 +180,10 @@ while [[ $# -gt 0 ]]; do
             TO_STEP="$2"
             shift 2
             ;;
+        --clean-step-outputs)
+            CLEAN_STEP_OUTPUTS="$2"
+            shift 2
+            ;;
         -h|--help)
             usage
             exit 0
@@ -206,6 +212,15 @@ if [[ "$MODE" != "vr" && "$MODE" != "basic" ]]; then
     exit 1
 fi
 
+case "${CLEAN_STEP_OUTPUTS,,}" in
+    1|0|true|false|yes|no)
+        ;;
+    *)
+        echo "错误: --clean-step-outputs 仅支持 1/0/true/false/yes/no"
+        exit 1
+        ;;
+esac
+
 if ! [[ "$FROM_STEP" =~ ^[0-9]+$ && "$TO_STEP" =~ ^[0-9]+$ ]]; then
     echo "错误: --from-step 和 --to-step 必须是整数"
     exit 1
@@ -226,12 +241,76 @@ run_step() {
     "$@"
 }
 
+clean_step_output() {
+    local step_id="$1"
+
+    case "${CLEAN_STEP_OUTPUTS,,}" in
+        0|false|no)
+            return
+            ;;
+    esac
+
+    echo "[CLEAN] Step $step_id 输出目录清理"
+    case "$step_id" in
+        1)
+            rm -rf "$COLMAP_DIR"
+            mkdir -p "$COLMAP_DIR"
+            ;;
+        2)
+            rm -rf "$GAUSSIAN_DIR" "$OUTPUT_DIR/gs_dataset"
+            mkdir -p "$GAUSSIAN_DIR"
+            ;;
+        3)
+            rm -rf "$DETECTION_DIR"
+            mkdir -p "$DETECTION_DIR"
+            ;;
+        4)
+            rm -rf "$SEGMENTATION_DIR"
+            mkdir -p "$SEGMENTATION_DIR"
+            ;;
+        5)
+            rm -rf "$VECTORS_DIR"
+            mkdir -p "$VECTORS_DIR"
+            ;;
+        6)
+            rm -rf "$GROUPING_DIR"
+            mkdir -p "$GROUPING_DIR"
+            ;;
+        7)
+            rm -rf "$MESH_DIR"
+            mkdir -p "$MESH_DIR"
+            ;;
+        8)
+            rm -rf "$TWIN_DIR"
+            mkdir -p "$TWIN_DIR"
+            ;;
+        9)
+            if [[ -d "$TWIN_DIR/objects" ]]; then
+                find "$TWIN_DIR/objects" -mindepth 2 -maxdepth 2 -name attributes.json -type f -delete
+            fi
+            rm -f "$TWIN_DIR/index/object_attribute_summary.json"
+            ;;
+        10)
+            if [[ -d "$TWIN_DIR/objects" ]]; then
+                find "$TWIN_DIR/objects" -mindepth 2 -maxdepth 2 -name quality.json -type f -delete
+            fi
+            rm -f "$TWIN_DIR/index/object_quality_summary.json"
+            ;;
+        11)
+            rm -rf "$TWIN_DIR/exports"
+            rm -f "$TWIN_DIR/index/object_footprint_summary.json"
+            mkdir -p "$TWIN_DIR/exports"
+            ;;
+    esac
+}
+
 run_step_if_selected() {
     local step_id="$1"
     local step_name="$2"
     shift 2
 
     if (( step_id >= FROM_STEP && step_id <= TO_STEP )); then
+        clean_step_output "$step_id"
         run_step "$step_name" "$@"
         validate_step_output "$step_id"
     else
@@ -250,6 +329,7 @@ echo "GPU: $GPU_ID"
 echo "3DGS 迭代: $ITERATIONS"
 echo "模式: $MODE"
 echo "步骤范围: $FROM_STEP -> $TO_STEP"
+echo "每步清理输出: $CLEAN_STEP_OUTPUTS"
 
 run_step_if_selected 1 "COLMAP GPU 重建" bash "$SCRIPT_DIR/01_colman_v2.sh"
 run_step_if_selected 2 "3DGS 训练（官方 gaussian-splatting）" python "$SCRIPT_DIR/02_train_gsplat_v3.py" --iterations "$ITERATIONS" --gpu-id "$GPU_ID"

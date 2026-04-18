@@ -9,6 +9,7 @@ DEFAULT_OUTPUT_DIR="/mnt/github/map_data_processing/data/uav3d_gpu_project/outpu
 IMAGE_DIR="${UAV_IMAGE_DIR:-$DEFAULT_IMAGE_DIR}"
 OUTPUT_ROOT="${OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
 COLMAP_DIR="${COLMAP_DIR:-$OUTPUT_ROOT/colmap}"
+COLMAP_CLEAN="${COLMAP_CLEAN:-1}"
 
 if [ ! -d "$IMAGE_DIR" ]; then
     echo "错误: 输入影像目录不存在: $IMAGE_DIR"
@@ -23,6 +24,13 @@ fi
 # 创建必要的输出目录
 mkdir -p $COLMAP_DIR/{database,sparse}
 mkdir -p $COLMAP_DIR/sparse/0
+
+# 默认清理旧的 COLMAP 数据，避免跨数据集残留图像条目污染重建。
+if [[ "$COLMAP_CLEAN" == "1" || "$COLMAP_CLEAN" == "true" || "$COLMAP_CLEAN" == "yes" ]]; then
+    rm -f "$COLMAP_DIR/database/database.db"
+    rm -rf "$COLMAP_DIR/sparse"/*
+    mkdir -p "$COLMAP_DIR/sparse/0"
+fi
 
 echo "=========================================="
 echo "  COLMAP GPU模式"

@@ -141,3 +141,4 @@ cython_debug/
 src/cpu/yolov8x.pt
 src/gpu/yolov8x.pt
 *.swp
+nohup.out
