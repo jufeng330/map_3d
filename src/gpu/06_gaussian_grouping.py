@@ -62,28 +62,57 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-SAMPLE_RADIUS = 2
-MIN_SCORE = 1.5
-DOMINANCE_RATIO = 0.5
-MIN_COOBSERVE = 5
-MIN_AFFINITY = 0.25
-TOP_NODES_PER_IMAGE = 1
-MIN_INSTANCE_POINTS = 10
-MESH_MIN_INSTANCE_POINTS = 50
-SMALL_INSTANCE_MERGE_THRESHOLD = 50
-KNN_K = 8
-MIN_LABELED_NEIGHBORS = 4
-KNN_MAJORITY_RATIO = 0.7
-SMALL_INSTANCE_NEIGHBOR_K = 12
-SMALL_INSTANCE_DOMINANCE_RATIO = 0.6
-TARGET_PROMOTION_MIN_POINTS = 50
-TARGET_PROMOTION_MAX_POINTS = 199
-TARGET_PROMOTION_K = 12
-TARGET_PROMOTION_MIN_MATCHES = 4
-TARGET_PROMOTION_DOMINANCE_RATIO = 0.8
-TARGET_PROMOTION_MAX_Z_DIFF = 0.45
-TARGET_PROMOTION_MAX_HEIGHT_GROWTH = 1.2
-TARGET_PROMOTION_MAX_FOOTPRINT_GROWTH = 1.3
+def env_int(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return int(value)
+
+
+def env_float(name: str, default: float) -> float:
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return float(value)
+
+
+def env_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+# Conservative defaults for better shape preservation.
+SAMPLE_RADIUS = env_int("GROUP_SAMPLE_RADIUS", 1)
+MIN_SCORE = env_float("GROUP_MIN_SCORE", 2.5)
+DOMINANCE_RATIO = env_float("GROUP_DOMINANCE_RATIO", 0.65)
+MIN_FOREGROUND_VIEWS_FOR_ASSIGN = env_int("GROUP_MIN_FOREGROUND_VIEWS_ASSIGN", 1)
+MIN_COOBSERVE = env_int("GROUP_MIN_COOBSERVE", 8)
+MIN_AFFINITY = env_float("GROUP_MIN_AFFINITY", 0.35)
+TOP_NODES_PER_IMAGE = env_int("GROUP_TOP_NODES_PER_IMAGE", 2)
+MIN_INSTANCE_POINTS = env_int("GROUP_MIN_INSTANCE_POINTS", 10)
+MESH_MIN_INSTANCE_POINTS = env_int("GROUP_MESH_MIN_INSTANCE_POINTS", 50)
+SMALL_INSTANCE_MERGE_THRESHOLD = env_int("GROUP_SMALL_INSTANCE_MERGE_THRESHOLD", 35)
+ENABLE_SMALL_INSTANCE_MERGE = env_bool("GROUP_ENABLE_SMALL_INSTANCE_MERGE", False)
+KNN_K = env_int("GROUP_KNN_K", 6)
+MIN_LABELED_NEIGHBORS = env_int("GROUP_MIN_LABELED_NEIGHBORS", 5)
+KNN_MAJORITY_RATIO = env_float("GROUP_KNN_MAJORITY_RATIO", 0.85)
+MAX_KNN_PROPAGATION_RATIO = env_float("GROUP_MAX_KNN_PROPAGATION_RATIO", 0.35)
+SMALL_INSTANCE_NEIGHBOR_K = env_int("GROUP_SMALL_INSTANCE_NEIGHBOR_K", 12)
+SMALL_INSTANCE_DOMINANCE_RATIO = env_float("GROUP_SMALL_INSTANCE_DOMINANCE_RATIO", 0.8)
+ENABLE_TARGET_PROMOTION = env_bool("GROUP_ENABLE_TARGET_PROMOTION", False)
+TARGET_PROMOTION_MIN_POINTS = env_int("GROUP_TARGET_PROMOTION_MIN_POINTS", 50)
+TARGET_PROMOTION_MAX_POINTS = env_int("GROUP_TARGET_PROMOTION_MAX_POINTS", 199)
+TARGET_PROMOTION_K = env_int("GROUP_TARGET_PROMOTION_K", 12)
+TARGET_PROMOTION_MIN_MATCHES = env_int("GROUP_TARGET_PROMOTION_MIN_MATCHES", 4)
+TARGET_PROMOTION_DOMINANCE_RATIO = env_float("GROUP_TARGET_PROMOTION_DOMINANCE_RATIO", 0.8)
+TARGET_PROMOTION_MAX_Z_DIFF = env_float("GROUP_TARGET_PROMOTION_MAX_Z_DIFF", 0.45)
+TARGET_PROMOTION_MAX_HEIGHT_GROWTH = env_float("GROUP_TARGET_PROMOTION_MAX_HEIGHT_GROWTH", 1.2)
+TARGET_PROMOTION_MAX_FOOTPRINT_GROWTH = env_float("GROUP_TARGET_PROMOTION_MAX_FOOTPRINT_GROWTH", 1.3)
+ENABLE_VISIBILITY_FILTER = env_bool("GROUP_ENABLE_VISIBILITY_FILTER", True)
+VISIBILITY_GRID_SIZE = env_int("GROUP_VISIBILITY_GRID_SIZE", 4)
+VISIBILITY_DEPTH_TOL = env_float("GROUP_VISIBILITY_DEPTH_TOL", 0.25)
 PROGRESS_INTERVAL = 10000
 
 COLMAP_CAMERA_MODELS = {
@@ -322,7 +351,7 @@ def read_colmap_cameras(colmap_dir: Path) -> Dict:
 
 
 def project_point_to_image(xyz: np.ndarray, w2c: np.ndarray, K: np.ndarray,
-                           width: int, height: int) -> Tuple[int, int, bool]:
+                           width: int, height: int) -> Tuple[int, int, float, bool]:
     """
     将3D点投影到图像平面
 
@@ -334,20 +363,21 @@ def project_point_to_image(xyz: np.ndarray, w2c: np.ndarray, K: np.ndarray,
         height: 图像高度
 
     Returns:
-        (u, v, valid): 像素坐标和有效性标志
+        (u, v, z_cam, valid): 像素坐标、相机深度和有效性标志
     """
     xyz_h = np.append(xyz, 1.0)
     xyz_cam = w2c @ xyz_h
+    z_cam = float(xyz_cam[2])
 
-    if xyz_cam[2] <= 0:
-        return 0, 0, False
+    if z_cam <= 0:
+        return 0, 0, z_cam, False
 
     xyz_img = K @ xyz_cam[:3]
     u = int(round(xyz_img[0] / xyz_img[2]))
     v = int(round(xyz_img[1] / xyz_img[2]))
 
     valid = 0 <= u < width and 0 <= v < height
-    return u, v, valid
+    return u, v, z_cam, valid
 
 
 def load_mask(mask_path: Path) -> np.ndarray:
@@ -468,14 +498,76 @@ def sample_mask_labels(mask: np.ndarray, u: int, v: int, radius: int = SAMPLE_RA
     return dict(label_weights)
 
 
+def build_visibility_depth_grids(gaussian_data: Dict, images: Dict, cameras: Dict,
+                                 mask_records: Dict[int, Dict]) -> Dict[int, np.ndarray]:
+    if not ENABLE_VISIBILITY_FILTER:
+        return {}
+
+    grid = max(1, VISIBILITY_GRID_SIZE)
+    depth_grids: Dict[int, np.ndarray] = {}
+
+    for image_id, record in mask_records.items():
+        cam = cameras.get(record['camera_id'])
+        if cam is None:
+            continue
+        gh = (cam['height'] + grid - 1) // grid
+        gw = (cam['width'] + grid - 1) // grid
+        depth_grids[image_id] = np.full((gh, gw), np.inf, dtype=np.float32)
+
+    if not depth_grids:
+        return {}
+
+    xyz = gaussian_data['xyz']
+    num_points = gaussian_data['num_points']
+    print("  构建可见性深度栅格...")
+
+    for point_idx in range(num_points):
+        if point_idx % PROGRESS_INTERVAL == 0:
+            print(f"    深度栅格进度: {point_idx}/{num_points}")
+
+        for image_id, record in mask_records.items():
+            grid_map = depth_grids.get(image_id)
+            if grid_map is None:
+                continue
+            img_info = images[image_id]
+            cam = cameras.get(img_info['camera_id'])
+            if cam is None:
+                continue
+
+            K = np.array([
+                [cam['fx'], 0, cam['cx']],
+                [0, cam['fy'], cam['cy']],
+                [0, 0, 1]
+            ], dtype=np.float64)
+
+            u, v, z_cam, valid = project_point_to_image(
+                xyz[point_idx],
+                img_info['w2c'],
+                K,
+                cam['width'],
+                cam['height']
+            )
+            if not valid:
+                continue
+
+            gy = v // grid
+            gx = u // grid
+            if z_cam < grid_map[gy, gx]:
+                grid_map[gy, gx] = z_cam
+
+    return depth_grids
+
+
 def collect_point_evidence(gaussian_data: Dict, images: Dict, cameras: Dict,
-                           mask_records: Dict[int, Dict], node_lookup: Dict[Tuple[int, int], int]):
+                           mask_records: Dict[int, Dict], node_lookup: Dict[Tuple[int, int], int],
+                           depth_grids: Dict[int, np.ndarray]):
     num_points = gaussian_data['num_points']
     xyz = gaussian_data['xyz']
     point_node_scores: List[Dict[int, float]] = []
     pair_support = defaultdict(int)
     point_valid_views = np.zeros(num_points, dtype=np.int32)
     point_foreground_views = np.zeros(num_points, dtype=np.int32)
+    occlusion_rejected = 0
 
     print(f"  处理 {num_points} 个高斯点...")
     print("  执行多视角证据收集...")
@@ -500,7 +592,7 @@ def collect_point_evidence(gaussian_data: Dict, images: Dict, cameras: Dict,
                 [0, 0, 1]
             ], dtype=np.float64)
 
-            u, v, valid = project_point_to_image(
+            u, v, z_cam, valid = project_point_to_image(
                 xyz[point_idx],
                 img_info['w2c'],
                 K,
@@ -509,6 +601,16 @@ def collect_point_evidence(gaussian_data: Dict, images: Dict, cameras: Dict,
             )
             if not valid:
                 continue
+
+            if ENABLE_VISIBILITY_FILTER:
+                grid_map = depth_grids.get(image_id)
+                if grid_map is not None:
+                    gy = v // max(1, VISIBILITY_GRID_SIZE)
+                    gx = u // max(1, VISIBILITY_GRID_SIZE)
+                    min_depth = float(grid_map[gy, gx])
+                    if np.isfinite(min_depth) and z_cam > min_depth + VISIBILITY_DEPTH_TOL:
+                        occlusion_rejected += 1
+                        continue
 
             point_valid_views[point_idx] += 1
             sampled = sample_mask_labels(record['mask'], u, v, radius=SAMPLE_RADIUS)
@@ -539,6 +641,9 @@ def collect_point_evidence(gaussian_data: Dict, images: Dict, cameras: Dict,
             node_info = node_lookup  # keep local lookup alive for mypy-like clarity
             _ = node_info
         point_node_scores.append(dict(node_scores))
+
+    if ENABLE_VISIBILITY_FILTER:
+        print(f"  可见性过滤剔除投影: {occlusion_rejected}")
 
     return point_node_scores, pair_support, point_valid_views, point_foreground_views
 
@@ -615,7 +720,10 @@ def assign_points_to_global_instances(point_node_scores: List[Dict[int, float]],
         best_global, best_score = max(global_scores.items(), key=lambda item: item[1])
         dominance = best_score / total_score
         foreground_views = point_foreground_views[point_idx]
-        if best_score >= MIN_SCORE and (dominance >= DOMINANCE_RATIO or foreground_views >= 2):
+        if foreground_views < MIN_FOREGROUND_VIEWS_FOR_ASSIGN:
+            continue
+
+        if best_score >= MIN_SCORE and dominance >= DOMINANCE_RATIO:
             labels[point_idx] = best_global
             best_scores[point_idx] = float(best_score)
 
@@ -639,7 +747,11 @@ def propagate_unlabeled_labels_knn(xyz: np.ndarray, labels: np.ndarray) -> Tuple
     propagated = 0
     query_k = min(KNN_K, len(labeled_indices))
 
+    max_propagated = int(len(labels) * MAX_KNN_PROPAGATION_RATIO)
+
     for point_idx in unlabeled_indices:
+        if propagated >= max_propagated:
+            break
         distances, neighbor_pos = tree.query(xyz[point_idx], k=query_k)
         neighbor_pos = np.atleast_1d(neighbor_pos)
         neighbor_labels = labels[labeled_indices[neighbor_pos]]
@@ -656,6 +768,9 @@ def propagate_unlabeled_labels_knn(xyz: np.ndarray, labels: np.ndarray) -> Tuple
 
 
 def merge_small_instances(xyz: np.ndarray, labels: np.ndarray) -> Tuple[np.ndarray, int]:
+    if not ENABLE_SMALL_INSTANCE_MERGE:
+        return labels, 0
+
     unique_labels = np.unique(labels[labels >= 0])
     if len(unique_labels) == 0:
         return labels, 0
@@ -709,6 +824,9 @@ def merge_small_instances(xyz: np.ndarray, labels: np.ndarray) -> Tuple[np.ndarr
 
 
 def promote_near_threshold_instances(xyz: np.ndarray, labels: np.ndarray) -> Tuple[np.ndarray, int]:
+    if not ENABLE_TARGET_PROMOTION:
+        return labels, 0
+
     unlabeled_indices = np.where(labels < 0)[0]
     if len(unlabeled_indices) == 0:
         return labels, 0
@@ -884,8 +1002,9 @@ def assign_gaussians_to_instances(gaussian_data: Dict, images: Dict, cameras: Di
         print(f"    加载: {Path(record['mask_path']).name} ({record['instance_count']} 个实例)")
 
     node_lookup, node_info = build_node_registry(mask_records)
+    depth_grids = build_visibility_depth_grids(gaussian_data, images, cameras, mask_records)
     point_node_scores, pair_support, point_valid_views, point_foreground_views = collect_point_evidence(
-        gaussian_data, images, cameras, mask_records, node_lookup
+        gaussian_data, images, cameras, mask_records, node_lookup, depth_grids
     )
 
     print("  合并跨图局部实例...")
@@ -995,6 +1114,15 @@ def main():
     print("  实例分组模块")
     print("  技术: gaussian-grouping")
     print("=" * 60)
+    print("  参数模式: conservative")
+    print(
+        f"  SAMPLE_RADIUS={SAMPLE_RADIUS}, MIN_SCORE={MIN_SCORE}, DOMINANCE_RATIO={DOMINANCE_RATIO}, "
+        f"KNN_K={KNN_K}, KNN_MAJORITY_RATIO={KNN_MAJORITY_RATIO}, "
+        f"MAX_KNN_PROPAGATION_RATIO={MAX_KNN_PROPAGATION_RATIO}, "
+        f"ENABLE_VISIBILITY_FILTER={ENABLE_VISIBILITY_FILTER}, VISIBILITY_GRID_SIZE={VISIBILITY_GRID_SIZE}, VISIBILITY_DEPTH_TOL={VISIBILITY_DEPTH_TOL}, "
+        f"ENABLE_SMALL_INSTANCE_MERGE={ENABLE_SMALL_INSTANCE_MERGE}, "
+        f"ENABLE_TARGET_PROMOTION={ENABLE_TARGET_PROMOTION}"
+    )
 
     print("\n[1/4] 加载高斯场数据...")
     gaussian_file = None
