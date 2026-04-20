@@ -119,11 +119,15 @@ def run_text_prompt_segmentation(
     orthophoto: Path,
     output_dir: Path,
     prompt: str,
+    device: str,
     box_threshold: float,
     text_threshold: float,
     simplify_tolerance: float | None,
     dst_crs: str,
 ) -> dict[str, Path | None]:
+    if device == "cpu":
+        os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
+
     from samgeo.text_sam import LangSAM
 
     mask_path = output_dir / "building_mask.tif"
@@ -164,6 +168,7 @@ def run_auto_segmentation(
     orthophoto: Path,
     output_dir: Path,
     model_type: str,
+    device: str,
     checkpoint: str | None,
     points_per_side: int,
     pred_iou_thresh: float,
@@ -188,13 +193,23 @@ def run_auto_segmentation(
     init_kwargs: dict[str, Any] = {
         "model_type": model_type,
         "automatic": True,
+        "device": device,
         "sam_kwargs": sam_kwargs,
     }
     if checkpoint:
         init_kwargs["checkpoint"] = checkpoint
 
-    sam = SamGeo(**init_kwargs)
-    sam.generate(str(orthophoto), str(mask_path), unique=True)
+    try:
+        sam = SamGeo(**init_kwargs)
+        sam.generate(str(orthophoto), str(mask_path), unique=True)
+    except RuntimeError as exc:
+        if device != "cpu" and "nvmlInit_v2" in str(exc):
+            print("  警告: CUDA/NVML 初始化失败，自动切换到 CPU 重试")
+            init_kwargs["device"] = "cpu"
+            sam = SamGeo(**init_kwargs)
+            sam.generate(str(orthophoto), str(mask_path), unique=True)
+        else:
+            raise
     sam.tiff_to_gpkg(str(mask_path), str(vector_gpkg), simplify_tolerance=simplify_tolerance)
     convert_vector(vector_gpkg, vector_geojson)
     convert_vector(vector_gpkg, vector_shp)
@@ -271,6 +286,7 @@ def write_report(
             "georef_point_cloud": str(inputs["georef_point_cloud"]) if inputs.get("georef_point_cloud") else None,
         },
         "parameters": {
+            "device": args.device,
             "box_threshold": args.box_threshold,
             "text_threshold": args.text_threshold,
             "simplify_tolerance": args.simplify_tolerance,
@@ -341,6 +357,12 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument("--model-type", default="vit_h", choices=["vit_h", "vit_l", "vit_b"])
+    parser.add_argument(
+        "--device",
+        default="cpu",
+        choices=["cpu", "cuda", "auto"],
+        help="推理设备。cpu 更稳定；auto 根据环境自动选择",
+    )
     parser.add_argument("--checkpoint", default=None, help="SAM checkpoint 路径，可选")
     parser.add_argument("--points-per-side", type=int, default=32)
     parser.add_argument("--pred-iou-thresh", type=float, default=0.88)
@@ -368,11 +390,19 @@ def main() -> int:
     print(f"输出目录: {args.output_dir}")
     print(f"模式: {args.mode}")
 
+    device = args.device
+    if device == "auto":
+        import torch
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"设备: {device}")
+
     if args.mode == "text":
         outputs = run_text_prompt_segmentation(
             inputs["orthophoto"],
             args.output_dir,
             args.prompt,
+            device,
             args.box_threshold,
             args.text_threshold,
             args.simplify_tolerance,
@@ -383,6 +413,7 @@ def main() -> int:
             inputs["orthophoto"],
             args.output_dir,
             args.model_type,
+            device,
             args.checkpoint,
             args.points_per_side,
             args.pred_iou_thresh,
