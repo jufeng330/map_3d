@@ -142,3 +142,6 @@ src/cpu/yolov8x.pt
 src/gpu/yolov8x.pt
 *.swp
 nohup.out
+
+# Local runtime state
+.omc/state/
