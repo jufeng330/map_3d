@@ -1,0 +1,1507 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Cesium Twin Viewer</title>
+  <script src="/cesium/Build/Cesium/Cesium.js"></script>
+  <link href="/cesium/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+  <style>
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    #app {
+      display: flex;
+      width: 100%;
+      height: 100%;
+    }
+
+    #sidebar {
+      width: 380px;
+      box-sizing: border-box;
+      padding: 12px;
+      overflow: auto;
+      border-right: 1px solid #d0d7de;
+      background: #ffffff;
+    }
+
+    #cesiumContainer {
+      flex: 1;
+      height: 100%;
+    }
+
+    h1, h2 {
+      margin: 0 0 10px;
+      font-size: 16px;
+    }
+
+    .section {
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .row > * {
+      flex: 1;
+    }
+
+    label {
+      display: block;
+      font-size: 12px;
+      margin-bottom: 4px;
+      color: #374151;
+    }
+
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 6px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+
+    input[type="checkbox"] {
+      margin: 0;
+    }
+
+    button {
+      border: 1px solid #2563eb;
+      background: #2563eb;
+      color: #fff;
+      border-radius: 4px;
+      padding: 7px 10px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    button.secondary {
+      background: #fff;
+      color: #2563eb;
+    }
+
+    .hint, .status, .empty {
+      font-size: 12px;
+      line-height: 1.5;
+      color: #4b5563;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .object-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .object-item {
+      border: 1px solid #dbe3ee;
+      border-radius: 6px;
+      padding: 8px;
+      background: #f8fafc;
+    }
+
+    .object-item.active {
+      border-color: #2563eb;
+      background: #eff6ff;
+    }
+
+    .object-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .object-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #111827;
+      margin: 0;
+      word-break: break-word;
+    }
+
+    .object-meta {
+      font-size: 12px;
+      color: #4b5563;
+      margin: 0;
+      word-break: break-word;
+    }
+
+    .toggle-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: flex-start;
+      min-width: 110px;
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: #374151;
+      margin: 0;
+    }
+
+    .object-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .object-actions button {
+      flex: 1;
+      padding: 6px 8px;
+    }
+
+    pre {
+      margin: 0;
+      padding: 8px;
+      background: #f8fafc;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow: auto;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="section">
+        <h1>Cesium Twin Viewer</h1>
+        <div class="row">
+          <div>
+            <label for="dataRootInput">数据根路径（HTTP 路径）</label>
+            <input id="dataRootInput" type="text" placeholder="例如 /static/uav3d_cpu_project/output 或 http://localhost:8000/output">
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="anchorLonInput">锚点经度</label>
+            <input id="anchorLonInput" type="number" step="0.000001">
+          </div>
+          <div>
+            <label for="anchorLatInput">锚点纬度</label>
+            <input id="anchorLatInput" type="number" step="0.000001">
+          </div>
+          <div>
+            <label for="anchorHeightInput">锚点高程</label>
+            <input id="anchorHeightInput" type="number" step="1">
+          </div>
+        </div>
+        <div class="row">
+          <button id="applyButton">应用配置并重载</button>
+          <button id="resetViewButton" class="secondary">重置视角</button>
+        </div>
+        <div class="hint" id="configHint"></div>
+      </div>
+
+      <div class="section">
+        <h2>状态</h2>
+        <div class="status" id="viewerStatus">正在初始化 Cesium...</div>
+        <div class="status" id="dataStatus" style="margin-top: 8px;">尚未加载 twin 数据。</div>
+      </div>
+
+      <div class="section">
+        <h2>场景图层</h2>
+        <label class="toggle-row">
+          <input id="scenePointCloudCheckbox" type="checkbox">
+          <span>显示整场景点云</span>
+        </label>
+        <label class="toggle-row" style="margin-top: 8px;">
+          <input id="gisVectorsCheckbox" type="checkbox">
+          <span>显示 GIS 面数据</span>
+        </label>
+        <div class="object-actions" style="margin-top: 8px;">
+          <button id="focusScenePointCloudButton" class="secondary">定位场景点云</button>
+          <button id="focusGisVectorsButton" class="secondary">定位 GIS</button>
+        </div>
+        <div class="object-actions" style="margin-top: 8px;">
+          <button id="hideSceneLayersButton" class="secondary">关闭场景层</button>
+        </div>
+        <div class="hint" style="margin-top: 8px;">数据源：3dgs/point_cloud.ply 与 vectors/building_vectors.geojson</div>
+      </div>
+
+      <div class="section">
+        <h2>对象列表</h2>
+        <div class="object-actions" style="margin-bottom: 8px;">
+          <button id="showFirstObjectButton" class="secondary">仅显示首个对象</button>
+          <button id="showAllFootprintsButton" class="secondary">显示全部 footprint</button>
+        </div>
+        <div class="object-actions" style="margin-bottom: 8px;">
+          <button id="hideObjectLayersButton" class="secondary">关闭所有对象层</button>
+        </div>
+        <div class="object-list" id="objectList"></div>
+      </div>
+
+      <div class="section">
+        <h2>对象属性</h2>
+        <pre id="attributesPanel">尚未选择对象。</pre>
+      </div>
+
+      <div class="section" style="border-bottom: 0; padding-bottom: 0; margin-bottom: 0;">
+        <h2>几何信息</h2>
+        <pre id="geometryPanel">尚未选择对象。</pre>
+      </div>
+    </aside>
+
+    <div id="cesiumContainer"></div>
+  </div>
+
+  <script>
+    window.CESIUM_BASE_URL = '/cesium/Build/Cesium/';
+    Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJiNzY0YWIyYy1kNzczLTRiYWYtYmU0YS1mZjU5MzA2ZTU2ODYiLCJpZCI6NDIzMDc1LCJpYXQiOjE3NzcwMzUxMTN9.FkegcqNroVSkDwfeY78Z_7E0hC9-T71A3Qzfw0-lDnU';
+
+    const DEFAULTS = {
+      dataRoot: '/static/uav3d_cpu_project/output',
+      anchorLon: 116.3972,
+      anchorLat: 39.9075,
+      anchorHeight: 0
+    };
+
+    const PLY_TYPE_INFO = {
+      char: { size: 1, getter: 'getInt8' },
+      int8: { size: 1, getter: 'getInt8' },
+      uchar: { size: 1, getter: 'getUint8' },
+      uint8: { size: 1, getter: 'getUint8' },
+      short: { size: 2, getter: 'getInt16' },
+      int16: { size: 2, getter: 'getInt16' },
+      ushort: { size: 2, getter: 'getUint16' },
+      uint16: { size: 2, getter: 'getUint16' },
+      int: { size: 4, getter: 'getInt32' },
+      int32: { size: 4, getter: 'getInt32' },
+      uint: { size: 4, getter: 'getUint32' },
+      uint32: { size: 4, getter: 'getUint32' },
+      float: { size: 4, getter: 'getFloat32' },
+      float32: { size: 4, getter: 'getFloat32' },
+      double: { size: 8, getter: 'getFloat64' },
+      float64: { size: 8, getter: 'getFloat64' }
+    };
+
+    const ui = {
+      dataRootInput: document.getElementById('dataRootInput'),
+      anchorLonInput: document.getElementById('anchorLonInput'),
+      anchorLatInput: document.getElementById('anchorLatInput'),
+      anchorHeightInput: document.getElementById('anchorHeightInput'),
+      applyButton: document.getElementById('applyButton'),
+      resetViewButton: document.getElementById('resetViewButton'),
+      configHint: document.getElementById('configHint'),
+      viewerStatus: document.getElementById('viewerStatus'),
+      dataStatus: document.getElementById('dataStatus'),
+      scenePointCloudCheckbox: document.getElementById('scenePointCloudCheckbox'),
+      gisVectorsCheckbox: document.getElementById('gisVectorsCheckbox'),
+      focusScenePointCloudButton: document.getElementById('focusScenePointCloudButton'),
+      focusGisVectorsButton: document.getElementById('focusGisVectorsButton'),
+      hideSceneLayersButton: document.getElementById('hideSceneLayersButton'),
+      showFirstObjectButton: document.getElementById('showFirstObjectButton'),
+      showAllFootprintsButton: document.getElementById('showAllFootprintsButton'),
+      hideObjectLayersButton: document.getElementById('hideObjectLayersButton'),
+      objectList: document.getElementById('objectList'),
+      attributesPanel: document.getElementById('attributesPanel'),
+      geometryPanel: document.getElementById('geometryPanel')
+    };
+
+    const state = {
+      dataRoot: DEFAULTS.dataRoot,
+      anchorLon: DEFAULTS.anchorLon,
+      anchorLat: DEFAULTS.anchorLat,
+      anchorHeight: DEFAULTS.anchorHeight,
+      objectIds: [],
+      objects: new Map(),
+      selectedObjectId: null,
+      scenePointCloudVisible: false,
+      scenePointCloudCollection: null,
+      scenePointCloudBounds: null,
+      gisVectorsVisible: false,
+      gisVectorsDataSource: null,
+      gisVectorsRectangle: null,
+      footprintEntities: new Map(),
+      pointCloudCollections: new Map(),
+      bboxEntities: new Map(),
+      meshEntities: new Map()
+    };
+
+    function getQueryConfig() {
+      const params = new URLSearchParams(window.location.search);
+      return {
+        dataRoot: params.get('dataRoot') || localStorage.getItem('dataRoot') || DEFAULTS.dataRoot,
+        anchorLon: Number(params.get('anchorLon') || localStorage.getItem('anchorLon') || DEFAULTS.anchorLon),
+        anchorLat: Number(params.get('anchorLat') || localStorage.getItem('anchorLat') || DEFAULTS.anchorLat),
+        anchorHeight: Number(params.get('anchorHeight') || localStorage.getItem('anchorHeight') || DEFAULTS.anchorHeight)
+      };
+    }
+
+    function setViewerStatus(message) {
+      ui.viewerStatus.textContent = message;
+    }
+
+    function setDataStatus(message) {
+      ui.dataStatus.textContent = message;
+    }
+
+    function updateConfigHint() {
+      ui.configHint.textContent = [
+        '当前版本已恢复 twin 元数据、基础 footprint、逐对象点云、bbox、保守 mesh 线框、整场景点云，以及独立 GIS 面数据开关。',
+        '默认只显示第一个对象的 footprint；对象点云、bbox、mesh、整场景点云和 GIS 面数据默认关闭，mesh 当前为更稳的 entity 分段边线显示。',
+        '',
+        `当前 dataRoot: ${state.dataRoot}`
+      ].join('\n');
+    }
+
+    function fillInputs() {
+      ui.dataRootInput.value = state.dataRoot;
+      ui.anchorLonInput.value = state.anchorLon;
+      ui.anchorLatInput.value = state.anchorLat;
+      ui.anchorHeightInput.value = state.anchorHeight;
+      updateConfigHint();
+    }
+
+    function saveConfig() {
+      localStorage.setItem('dataRoot', state.dataRoot);
+      localStorage.setItem('anchorLon', String(state.anchorLon));
+      localStorage.setItem('anchorLat', String(state.anchorLat));
+      localStorage.setItem('anchorHeight', String(state.anchorHeight));
+    }
+
+    function resolveUrl(relativePath) {
+      const trimmedRoot = state.dataRoot.replace(/\/$/, '');
+      const trimmedPath = String(relativePath || '').replace(/^\//, '');
+      return `${trimmedRoot}/${trimmedPath}`;
+    }
+
+    function getAnchorMatrix() {
+      return Cesium.Transforms.eastNorthUpToFixedFrame(
+        Cesium.Cartesian3.fromDegrees(state.anchorLon, state.anchorLat, state.anchorHeight)
+      );
+    }
+
+    function localToWorld(x, y, z) {
+      const local = new Cesium.Cartesian3(Number(x), Number(y), Number(z));
+      return Cesium.Matrix4.multiplyByPoint(getAnchorMatrix(), local, new Cesium.Cartesian3());
+    }
+
+    function getSceneAnchorDestination() {
+      return Cesium.Cartesian3.fromDegrees(state.anchorLon, state.anchorLat, state.anchorHeight + 1000);
+    }
+
+    function resetCamera(viewer) {
+      viewer.camera.flyTo({
+        destination: getSceneAnchorDestination(),
+        orientation: {
+          heading: 0,
+          pitch: Cesium.Math.toRadians(-35),
+          roll: 0
+        }
+      });
+    }
+
+    async function fetchJson(relativePath) {
+      const response = await fetch(resolveUrl(relativePath), { cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error(`${relativePath} 请求失败: ${response.status}`);
+      }
+      return response.json();
+    }
+
+    async function fetchArrayBuffer(relativePath) {
+      const response = await fetch(resolveUrl(relativePath), { cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error(`${relativePath} 请求失败: ${response.status}`);
+      }
+      return response.arrayBuffer();
+    }
+
+    async function fetchText(relativePath) {
+      const response = await fetch(resolveUrl(relativePath), { cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error(`${relativePath} 请求失败: ${response.status}`);
+      }
+      return response.text();
+    }
+
+    function clearFootprints() {
+      for (const footprint of state.footprintEntities.values()) {
+        if (footprint.fillEntity) {
+          viewer.entities.remove(footprint.fillEntity);
+        }
+        if (footprint.outlineEntity) {
+          viewer.entities.remove(footprint.outlineEntity);
+        }
+      }
+      state.footprintEntities.clear();
+    }
+
+    function clearScenePointCloud() {
+      if (state.scenePointCloudCollection) {
+        viewer.scene.primitives.remove(state.scenePointCloudCollection);
+      }
+      state.scenePointCloudCollection = null;
+      state.scenePointCloudBounds = null;
+      state.scenePointCloudVisible = false;
+      if (ui.scenePointCloudCheckbox) {
+        ui.scenePointCloudCheckbox.checked = false;
+      }
+    }
+
+    async function clearGisVectors() {
+      if (state.gisVectorsDataSource) {
+        await viewer.dataSources.remove(state.gisVectorsDataSource, true);
+      }
+      state.gisVectorsDataSource = null;
+      state.gisVectorsRectangle = null;
+      state.gisVectorsVisible = false;
+      if (ui.gisVectorsCheckbox) {
+        ui.gisVectorsCheckbox.checked = false;
+      }
+    }
+
+    function clearPointClouds() {
+      clearScenePointCloud();
+      for (const collection of state.pointCloudCollections.values()) {
+        viewer.scene.primitives.remove(collection);
+      }
+      state.pointCloudCollections.clear();
+    }
+
+    function clearBboxes() {
+      for (const bbox of state.bboxEntities.values()) {
+        if (bbox.boxEntity) {
+          viewer.entities.remove(bbox.boxEntity);
+        }
+      }
+      state.bboxEntities.clear();
+    }
+
+    function clearMeshes() {
+      for (const mesh of state.meshEntities.values()) {
+        if (!mesh?.entities) {
+          continue;
+        }
+        for (const entity of mesh.entities) {
+          viewer.entities.remove(entity);
+        }
+      }
+      state.meshEntities.clear();
+    }
+
+    async function clearObjectState() {
+      clearFootprints();
+      clearPointClouds();
+      clearBboxes();
+      clearMeshes();
+      await clearGisVectors();
+      state.objectIds = [];
+      state.objects = new Map();
+      state.selectedObjectId = null;
+      ui.objectList.innerHTML = '';
+      ui.attributesPanel.textContent = '尚未选择对象。';
+      ui.geometryPanel.textContent = '尚未选择对象。';
+    }
+
+    function getObjectLabel(record) {
+      return record.object?.name || record.object?.object_id || record.objectId;
+    }
+
+    function formatJson(value) {
+      return JSON.stringify(value, null, 2);
+    }
+
+    function createFootprint(record) {
+      const coordinates = record.footprint?.features?.[0]?.geometry?.coordinates?.[0];
+      if (!Array.isArray(coordinates) || coordinates.length < 4) {
+        return null;
+      }
+
+      const baseHeight = Number(record.geometry?.geometries?.bounds_3d?.min?.[2] || 0);
+      const positions = coordinates.map(([x, y]) => localToWorld(x, y, baseHeight));
+
+      const fillEntity = viewer.entities.add({
+        id: `footprint-fill-${record.objectId}`,
+        polygon: {
+          hierarchy: positions,
+          perPositionHeight: true,
+          material: Cesium.Color.fromCssColorString('#3b82f6').withAlpha(0.28)
+        },
+        show: record.visible
+      });
+
+      const outlineEntity = viewer.entities.add({
+        id: `footprint-outline-${record.objectId}`,
+        polyline: {
+          positions,
+          width: 2,
+          material: Cesium.Color.fromCssColorString('#1d4ed8')
+        },
+        show: record.visible
+      });
+
+      return { fillEntity, outlineEntity };
+    }
+
+    function createBbox(record) {
+      const bounds = record.geometry?.geometries?.bounds_3d;
+      if (!bounds?.min || !bounds?.max) {
+        return null;
+      }
+
+      const min = bounds.min;
+      const max = bounds.max;
+      const centerX = (Number(min[0]) + Number(max[0])) / 2;
+      const centerY = (Number(min[1]) + Number(max[1])) / 2;
+      const centerZ = (Number(min[2]) + Number(max[2])) / 2;
+      const dimensions = new Cesium.Cartesian3(
+        Math.max(Number(max[0]) - Number(min[0]), 0.01),
+        Math.max(Number(max[1]) - Number(min[1]), 0.01),
+        Math.max(Number(max[2]) - Number(min[2]), 0.01)
+      );
+
+      const boxEntity = viewer.entities.add({
+        id: `bbox-${record.objectId}`,
+        position: localToWorld(centerX, centerY, centerZ),
+        box: {
+          dimensions,
+          fill: false,
+          outline: true,
+          outlineColor: Cesium.Color.fromCssColorString('#ef4444')
+        },
+        show: record.visible && record.bboxVisible
+      });
+
+      return { boxEntity };
+    }
+
+    function parseObjMesh(text) {
+      const vertices = [];
+      const segments = [];
+      const lines = text.split(/\r?\n/);
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) {
+          continue;
+        }
+
+        if (line.startsWith('v ')) {
+          const parts = line.split(/\s+/);
+          if (parts.length >= 4) {
+            vertices.push({ x: Number(parts[1]), y: Number(parts[2]), z: Number(parts[3]) });
+          }
+          continue;
+        }
+
+        if (!line.startsWith('f ')) {
+          continue;
+        }
+
+        const indices = line.split(/\s+/).slice(1)
+          .map((part) => Number(part.split('/')[0]))
+          .filter((value) => Number.isFinite(value) && value > 0)
+          .map((value) => value - 1);
+
+        if (indices.length < 2) {
+          continue;
+        }
+
+        for (let index = 0; index < indices.length; index += 1) {
+          const start = vertices[indices[index]];
+          const end = vertices[indices[(index + 1) % indices.length]];
+          if (!start || !end) {
+            continue;
+          }
+          segments.push([
+            localToWorld(start.x, start.y, start.z),
+            localToWorld(end.x, end.y, end.z)
+          ]);
+        }
+      }
+
+      if (!segments.length) {
+        throw new Error('OBJ 中没有可用的边线');
+      }
+
+      return { segments };
+    }
+
+    function createMeshEntity(objectId, segments) {
+      const entities = [];
+
+      for (let index = 0; index < segments.length; index += 1) {
+        const segment = segments[index];
+        const entity = viewer.entities.add({
+          id: `mesh-wireframe-${objectId}-${index}`,
+          polyline: {
+            positions: segment,
+            width: 1.5,
+            material: Cesium.Color.fromCssColorString('#10b981'),
+            arcType: Cesium.ArcType.NONE
+          },
+          show: false
+        });
+        entities.push(entity);
+      }
+
+      return { entities, segmentCount: segments.length };
+    }
+
+    function getMeshEntity(objectId) {
+      return state.meshEntities.get(objectId) || null;
+    }
+
+    function setMeshEntityVisible(objectId, visible) {
+      const mesh = getMeshEntity(objectId);
+      if (!mesh?.entities) {
+        return;
+      }
+      for (const entity of mesh.entities) {
+        entity.show = visible;
+      }
+    }
+
+    function meshWireframeExists(objectId) {
+      return state.meshEntities.has(objectId);
+    }
+
+    function meshWireframeSegmentCount(objectId) {
+      const mesh = getMeshEntity(objectId);
+      return mesh ? mesh.segmentCount : 0;
+    }
+
+    function createMeshWireframe(objectId, segments) {
+      const mesh = createMeshEntity(objectId, segments);
+      state.meshEntities.set(objectId, mesh);
+      return mesh;
+    }
+
+    function showMeshWireframe(objectId) {
+      setMeshEntityVisible(objectId, true);
+    }
+
+    function hideMeshWireframe(objectId) {
+      setMeshEntityVisible(objectId, false);
+    }
+
+    function syncMeshWireframe(objectId) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+      setMeshEntityVisible(objectId, record.visible && record.meshVisible);
+    }
+
+    function setObjectVisible(objectId, visible) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+
+      record.visible = visible;
+
+      const footprint = state.footprintEntities.get(objectId);
+      if (footprint) {
+        footprint.fillEntity.show = visible;
+        footprint.outlineEntity.show = visible;
+      }
+
+      const pointCloud = state.pointCloudCollections.get(objectId);
+      if (pointCloud) {
+        pointCloud.show = visible && record.pointCloudVisible;
+      }
+
+      const bbox = state.bboxEntities.get(objectId);
+      if (bbox?.boxEntity) {
+        bbox.boxEntity.show = visible && record.bboxVisible;
+      }
+
+      syncMeshWireframe(objectId);
+
+      const checkbox = ui.objectList.querySelector(`[data-visible-checkbox="${objectId}"]`);
+      if (checkbox) {
+        checkbox.checked = visible;
+      }
+    }
+
+    function getPointCloudPath(record) {
+      return record.geometry?.geometries?.gaussian_subset?.ply || null;
+    }
+
+    function getMeshPath(record) {
+      return record.geometry?.primary_geometry?.path || record.geometry?.geometries?.mesh?.obj || null;
+    }
+
+    function parsePlyHeader(buffer) {
+      const headerBytes = new Uint8Array(buffer.slice(0, Math.min(buffer.byteLength, 65536)));
+      const headerText = new TextDecoder('utf-8').decode(headerBytes);
+      const endIndex = headerText.indexOf('end_header');
+      if (endIndex === -1) {
+        throw new Error('PLY 缺少 end_header');
+      }
+
+      const endLineIndex = headerText.indexOf('\n', endIndex);
+      const headerLength = endLineIndex === -1 ? endIndex + 'end_header'.length : endLineIndex + 1;
+      const header = headerText.slice(0, headerLength).replace(/\r/g, '');
+      const lines = header.split('\n').filter(Boolean);
+
+      if (!lines[0] || lines[0].trim() !== 'ply') {
+        throw new Error('不是合法的 PLY 文件');
+      }
+
+      if (!lines.some((line) => line.trim() === 'format binary_little_endian 1.0')) {
+        throw new Error('仅支持 binary_little_endian PLY');
+      }
+
+      let vertexCount = 0;
+      let inVertexElement = false;
+      const properties = [];
+
+      for (const line of lines) {
+        const parts = line.trim().split(/\s+/);
+        if (!parts.length) {
+          continue;
+        }
+        if (parts[0] === 'element') {
+          inVertexElement = parts[1] === 'vertex';
+          if (inVertexElement) {
+            vertexCount = Number(parts[2] || 0);
+          }
+          continue;
+        }
+        if (parts[0] === 'property' && inVertexElement) {
+          if (parts[1] === 'list') {
+            throw new Error('当前不支持带 list 属性的 vertex PLY');
+          }
+          properties.push({ type: parts[1], name: parts[2] });
+        }
+      }
+
+      if (!vertexCount || !properties.length) {
+        throw new Error('PLY vertex 元数据不完整');
+      }
+
+      return { headerLength, vertexCount, properties };
+    }
+
+    function parsePlyPoints(buffer) {
+      const { headerLength, vertexCount, properties } = parsePlyHeader(buffer);
+      const dataView = new DataView(buffer, headerLength);
+      const propertyLayout = [];
+      let stride = 0;
+
+      for (const property of properties) {
+        const info = PLY_TYPE_INFO[property.type];
+        if (!info) {
+          throw new Error(`不支持的 PLY 属性类型: ${property.type}`);
+        }
+        propertyLayout.push({ ...property, ...info, offset: stride });
+        stride += info.size;
+      }
+
+      const xProperty = propertyLayout.find((property) => property.name === 'x');
+      const yProperty = propertyLayout.find((property) => property.name === 'y');
+      const zProperty = propertyLayout.find((property) => property.name === 'z');
+      if (!xProperty || !yProperty || !zProperty) {
+        throw new Error('PLY 顶点缺少 x/y/z');
+      }
+
+      const points = new Array(vertexCount);
+      for (let index = 0; index < vertexCount; index += 1) {
+        const rowOffset = index * stride;
+        points[index] = {
+          x: dataView[xProperty.getter](rowOffset + xProperty.offset, true),
+          y: dataView[yProperty.getter](rowOffset + yProperty.offset, true),
+          z: dataView[zProperty.getter](rowOffset + zProperty.offset, true)
+        };
+      }
+
+      return points;
+    }
+
+    function computePointBounds(points) {
+      if (!points.length) {
+        return null;
+      }
+
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let minZ = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      let maxZ = Number.NEGATIVE_INFINITY;
+
+      for (const point of points) {
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        minZ = Math.min(minZ, point.z);
+        maxX = Math.max(maxX, point.x);
+        maxY = Math.max(maxY, point.y);
+        maxZ = Math.max(maxZ, point.z);
+      }
+
+      return {
+        minX,
+        minY,
+        minZ,
+        maxX,
+        maxY,
+        maxZ
+      };
+    }
+
+    function focusScenePointCloud() {
+      const bounds = state.scenePointCloudBounds;
+      if (!bounds) {
+        resetCamera(viewer);
+        return;
+      }
+
+      const sphere = Cesium.BoundingSphere.fromPoints([
+        localToWorld(bounds.minX, bounds.minY, bounds.minZ),
+        localToWorld(bounds.minX, bounds.minY, bounds.maxZ),
+        localToWorld(bounds.minX, bounds.maxY, bounds.minZ),
+        localToWorld(bounds.minX, bounds.maxY, bounds.maxZ),
+        localToWorld(bounds.maxX, bounds.minY, bounds.minZ),
+        localToWorld(bounds.maxX, bounds.minY, bounds.maxZ),
+        localToWorld(bounds.maxX, bounds.maxY, bounds.minZ),
+        localToWorld(bounds.maxX, bounds.maxY, bounds.maxZ)
+      ]);
+      viewer.camera.flyToBoundingSphere(sphere, { duration: 0.9 });
+    }
+
+    function focusGisVectors() {
+      if (!state.gisVectorsRectangle) {
+        resetCamera(viewer);
+        return;
+      }
+      viewer.camera.flyTo({
+        destination: state.gisVectorsRectangle,
+        duration: 0.9
+      });
+    }
+
+    async function hideAllSceneLayers() {
+      await setScenePointCloudVisible(false);
+      await setGisVectorsVisible(false);
+      setDataStatus('已关闭整场景点云与 GIS 面数据。');
+    }
+
+    async function hideAllObjectLayers() {
+      for (const objectId of state.objectIds) {
+        setObjectVisible(objectId, false);
+        await setPointCloudVisible(objectId, false);
+        setBboxVisible(objectId, false);
+        await setMeshVisible(objectId, false);
+      }
+      setDataStatus('已关闭所有对象的 footprint、点云、bbox 和 mesh。');
+      renderObjectList();
+    }
+
+    async function showFirstObjectOnly() {
+      for (let index = 0; index < state.objectIds.length; index += 1) {
+        const objectId = state.objectIds[index];
+        const visible = index === 0;
+        setObjectVisible(objectId, visible);
+        await setPointCloudVisible(objectId, false);
+        setBboxVisible(objectId, false);
+        await setMeshVisible(objectId, false);
+      }
+      if (state.objectIds.length) {
+        selectObject(state.objectIds[0], false);
+      }
+      setDataStatus('已恢复为仅显示首个对象 footprint，其余对象层全部关闭。');
+      renderObjectList();
+    }
+
+    async function showAllFootprints() {
+      for (const objectId of state.objectIds) {
+        setObjectVisible(objectId, true);
+        await setPointCloudVisible(objectId, false);
+        setBboxVisible(objectId, false);
+        await setMeshVisible(objectId, false);
+      }
+      setDataStatus('已显示全部对象 footprint，并关闭点云、bbox 与 mesh。');
+      renderObjectList();
+    }
+
+    async function ensureScenePointCloudLoaded() {
+      if (state.scenePointCloudCollection) {
+        return state.scenePointCloudCollection;
+      }
+
+      setDataStatus('正在加载整场景点云...');
+      const buffer = await fetchArrayBuffer('3dgs/point_cloud.ply');
+      const points = parsePlyPoints(buffer);
+      const collection = new Cesium.PointPrimitiveCollection();
+      collection.show = false;
+      viewer.scene.primitives.add(collection);
+
+      for (const point of points) {
+        collection.add({
+          position: localToWorld(point.x, point.y, point.z),
+          pixelSize: 2,
+          color: Cesium.Color.fromCssColorString('#a855f7').withAlpha(0.72),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        });
+      }
+
+      state.scenePointCloudCollection = collection;
+      state.scenePointCloudBounds = computePointBounds(points);
+      setDataStatus(`整场景点云已加载，共 ${points.length} 个点。`);
+      return collection;
+    }
+
+    async function ensureGisVectorsLoaded() {
+      if (state.gisVectorsDataSource) {
+        return state.gisVectorsDataSource;
+      }
+
+      setDataStatus('正在加载 GIS 面数据...');
+      const dataSource = await Cesium.GeoJsonDataSource.load(resolveUrl('vectors/building_vectors.geojson'), {
+        stroke: Cesium.Color.fromCssColorString('#f59e0b'),
+        fill: Cesium.Color.fromCssColorString('#f59e0b').withAlpha(0.18),
+        strokeWidth: 1.5,
+        clampToGround: true
+      });
+      await viewer.dataSources.add(dataSource);
+
+      for (const entity of dataSource.entities.values) {
+        if (entity.polygon) {
+          entity.polygon.material = Cesium.Color.fromCssColorString('#f59e0b').withAlpha(0.18);
+          entity.polygon.outline = false;
+          entity.polygon.heightReference = Cesium.HeightReference.CLAMP_TO_GROUND;
+        }
+        if (entity.polyline) {
+          entity.polyline.material = Cesium.Color.fromCssColorString('#d97706');
+          entity.polyline.width = 1.5;
+          entity.polyline.clampToGround = true;
+        }
+        entity.show = false;
+      }
+
+      state.gisVectorsDataSource = dataSource;
+      state.gisVectorsRectangle = Cesium.Rectangle.fromDegrees(
+        -82.7027093606432,
+        28.037096695720724,
+        -82.69250463562045,
+        28.046102701726728
+      );
+      setDataStatus(`GIS 面数据已加载，共 ${dataSource.entities.values.length} 个要素。`);
+      return dataSource;
+    }
+
+    async function ensurePointCloudLoaded(objectId) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        throw new Error('对象不存在');
+      }
+      if (state.pointCloudCollections.has(objectId)) {
+        return state.pointCloudCollections.get(objectId);
+      }
+
+      const pointCloudPath = getPointCloudPath(record);
+      if (!pointCloudPath) {
+        throw new Error('该对象没有点云路径');
+      }
+
+      setDataStatus(`正在加载对象点云: ${objectId}`);
+      const buffer = await fetchArrayBuffer(pointCloudPath);
+      const points = parsePlyPoints(buffer);
+      const collection = new Cesium.PointPrimitiveCollection();
+      collection.show = false;
+      viewer.scene.primitives.add(collection);
+
+      for (const point of points) {
+        collection.add({
+          position: localToWorld(point.x, point.y, point.z),
+          pixelSize: 4,
+          color: Cesium.Color.fromCssColorString('#f97316').withAlpha(0.9),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        });
+      }
+
+      state.pointCloudCollections.set(objectId, collection);
+      setDataStatus(`对象 ${objectId} 点云已加载，共 ${points.length} 个点。`);
+      return collection;
+    }
+
+    async function ensureMeshLoaded(objectId) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        throw new Error('对象不存在');
+      }
+      if (meshWireframeExists(objectId)) {
+        return getMeshEntity(objectId);
+      }
+
+      const meshPath = getMeshPath(record);
+      if (!meshPath) {
+        throw new Error('该对象没有 mesh 路径');
+      }
+
+      setDataStatus(`正在加载对象 mesh: ${objectId}`);
+      const text = await fetchText(meshPath);
+      const mesh = parseObjMesh(text);
+      const collection = createMeshWireframe(objectId, mesh.segments);
+      setDataStatus(`对象 ${objectId} mesh 已加载，当前为 ${meshWireframeSegmentCount(objectId)} 条分段边线。`);
+      return collection;
+    }
+
+    async function setScenePointCloudVisible(visible) {
+      state.scenePointCloudVisible = visible;
+
+      if (!visible) {
+        if (state.scenePointCloudCollection) {
+          state.scenePointCloudCollection.show = false;
+        }
+        if (ui.scenePointCloudCheckbox) {
+          ui.scenePointCloudCheckbox.checked = false;
+        }
+        return;
+      }
+
+      try {
+        const collection = await ensureScenePointCloudLoaded();
+        collection.show = true;
+        if (ui.scenePointCloudCheckbox) {
+          ui.scenePointCloudCheckbox.checked = true;
+        }
+      } catch (error) {
+        state.scenePointCloudVisible = false;
+        if (ui.scenePointCloudCheckbox) {
+          ui.scenePointCloudCheckbox.checked = false;
+        }
+        setDataStatus(`整场景点云加载失败: ${error.message || error}`);
+      }
+    }
+
+    async function setGisVectorsVisible(visible) {
+      state.gisVectorsVisible = visible;
+
+      if (!visible) {
+        if (state.gisVectorsDataSource) {
+          for (const entity of state.gisVectorsDataSource.entities.values) {
+            entity.show = false;
+          }
+        }
+        if (ui.gisVectorsCheckbox) {
+          ui.gisVectorsCheckbox.checked = false;
+        }
+        return;
+      }
+
+      try {
+        const dataSource = await ensureGisVectorsLoaded();
+        for (const entity of dataSource.entities.values) {
+          entity.show = true;
+        }
+        if (ui.gisVectorsCheckbox) {
+          ui.gisVectorsCheckbox.checked = true;
+        }
+      } catch (error) {
+        state.gisVectorsVisible = false;
+        if (ui.gisVectorsCheckbox) {
+          ui.gisVectorsCheckbox.checked = false;
+        }
+        setDataStatus(`GIS 面数据加载失败: ${error.message || error}`);
+      }
+    }
+
+    async function setPointCloudVisible(objectId, visible) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+
+      const checkbox = ui.objectList.querySelector(`[data-pointcloud-checkbox="${objectId}"]`);
+      record.pointCloudVisible = visible;
+
+      if (!visible) {
+        const collection = state.pointCloudCollections.get(objectId);
+        if (collection) {
+          collection.show = false;
+        }
+        if (checkbox) {
+          checkbox.checked = false;
+        }
+        return;
+      }
+
+      try {
+        const collection = await ensurePointCloudLoaded(objectId);
+        collection.show = record.visible;
+        if (checkbox) {
+          checkbox.checked = true;
+        }
+      } catch (error) {
+        record.pointCloudVisible = false;
+        if (checkbox) {
+          checkbox.checked = false;
+        }
+        setDataStatus(`对象 ${objectId} 点云加载失败: ${error.message || error}`);
+      }
+    }
+
+    async function setMeshVisible(objectId, visible) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+
+      const checkbox = ui.objectList.querySelector(`[data-mesh-checkbox="${objectId}"]`);
+      record.meshVisible = visible;
+
+      if (!visible) {
+        hideMeshWireframe(objectId);
+        if (checkbox) {
+          checkbox.checked = false;
+        }
+        return;
+      }
+
+      try {
+        await ensureMeshLoaded(objectId);
+        syncMeshWireframe(objectId);
+        if (checkbox) {
+          checkbox.checked = true;
+        }
+      } catch (error) {
+        record.meshVisible = false;
+        if (checkbox) {
+          checkbox.checked = false;
+        }
+        setDataStatus(`对象 ${objectId} mesh 加载失败: ${error.message || error}`);
+      }
+    }
+
+    function setBboxVisible(objectId, visible) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+
+      const checkbox = ui.objectList.querySelector(`[data-bbox-checkbox="${objectId}"]`);
+      record.bboxVisible = visible;
+      const bbox = state.bboxEntities.get(objectId);
+      if (bbox?.boxEntity) {
+        bbox.boxEntity.show = visible && record.visible;
+      }
+      if (checkbox) {
+        checkbox.checked = visible;
+      }
+    }
+
+    function focusObject(objectId) {
+      const footprint = state.footprintEntities.get(objectId);
+      if (footprint?.fillEntity) {
+        viewer.flyTo(footprint.fillEntity, { duration: 0.8 });
+      }
+    }
+
+    function selectObject(objectId, shouldFocus = false) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+
+      state.selectedObjectId = objectId;
+      ui.attributesPanel.textContent = formatJson(record.attributes || record.object || {});
+      ui.geometryPanel.textContent = formatJson(record.geometry || {});
+      renderObjectList();
+
+      if (shouldFocus && record.visible) {
+        focusObject(objectId);
+      }
+    }
+
+    function renderObjectList() {
+      if (!state.objectIds.length) {
+        ui.objectList.innerHTML = '<div class="empty">未发现对象。</div>';
+        return;
+      }
+
+      ui.objectList.innerHTML = '';
+      for (const objectId of state.objectIds) {
+        const record = state.objects.get(objectId);
+        if (!record) {
+          continue;
+        }
+
+        const item = document.createElement('div');
+        item.className = `object-item${state.selectedObjectId === objectId ? ' active' : ''}`;
+
+        const head = document.createElement('div');
+        head.className = 'object-head';
+
+        const titleWrap = document.createElement('div');
+        const name = document.createElement('p');
+        name.className = 'object-name';
+        name.textContent = getObjectLabel(record);
+        const meta = document.createElement('p');
+        meta.className = 'object-meta';
+        meta.textContent = `${record.object?.category || record.attributes?.semantic?.class_name || 'unknown'} · ${objectId}`;
+        titleWrap.appendChild(name);
+        titleWrap.appendChild(meta);
+
+        const toggleStack = document.createElement('div');
+        toggleStack.className = 'toggle-stack';
+
+        const visibleToggle = document.createElement('label');
+        visibleToggle.className = 'toggle-row';
+        const visibleCheckbox = document.createElement('input');
+        visibleCheckbox.type = 'checkbox';
+        visibleCheckbox.checked = record.visible;
+        visibleCheckbox.dataset.visibleCheckbox = objectId;
+        visibleCheckbox.addEventListener('change', () => setObjectVisible(objectId, visibleCheckbox.checked));
+        const visibleText = document.createElement('span');
+        visibleText.textContent = '显示 footprint';
+        visibleToggle.appendChild(visibleCheckbox);
+        visibleToggle.appendChild(visibleText);
+
+        const pointCloudToggle = document.createElement('label');
+        pointCloudToggle.className = 'toggle-row';
+        const pointCloudCheckbox = document.createElement('input');
+        pointCloudCheckbox.type = 'checkbox';
+        pointCloudCheckbox.checked = record.pointCloudVisible;
+        pointCloudCheckbox.dataset.pointcloudCheckbox = objectId;
+        pointCloudCheckbox.addEventListener('change', () => setPointCloudVisible(objectId, pointCloudCheckbox.checked));
+        const pointCloudText = document.createElement('span');
+        pointCloudText.textContent = '显示点云';
+        pointCloudToggle.appendChild(pointCloudCheckbox);
+        pointCloudToggle.appendChild(pointCloudText);
+
+        const bboxToggle = document.createElement('label');
+        bboxToggle.className = 'toggle-row';
+        const bboxCheckbox = document.createElement('input');
+        bboxCheckbox.type = 'checkbox';
+        bboxCheckbox.checked = record.bboxVisible;
+        bboxCheckbox.dataset.bboxCheckbox = objectId;
+        bboxCheckbox.addEventListener('change', () => setBboxVisible(objectId, bboxCheckbox.checked));
+        const bboxText = document.createElement('span');
+        bboxText.textContent = '显示 bbox';
+        bboxToggle.appendChild(bboxCheckbox);
+        bboxToggle.appendChild(bboxText);
+
+        const meshToggle = document.createElement('label');
+        meshToggle.className = 'toggle-row';
+        const meshCheckbox = document.createElement('input');
+        meshCheckbox.type = 'checkbox';
+        meshCheckbox.checked = record.meshVisible;
+        meshCheckbox.dataset.meshCheckbox = objectId;
+        meshCheckbox.addEventListener('change', () => setMeshVisible(objectId, meshCheckbox.checked));
+        const meshText = document.createElement('span');
+        meshText.textContent = '显示 mesh';
+        meshToggle.appendChild(meshCheckbox);
+        meshToggle.appendChild(meshText);
+
+        toggleStack.appendChild(visibleToggle);
+        toggleStack.appendChild(pointCloudToggle);
+        toggleStack.appendChild(bboxToggle);
+        toggleStack.appendChild(meshToggle);
+
+        head.appendChild(titleWrap);
+        head.appendChild(toggleStack);
+
+        const actions = document.createElement('div');
+        actions.className = 'object-actions';
+
+        const selectButton = document.createElement('button');
+        selectButton.className = 'secondary';
+        selectButton.textContent = '查看信息';
+        selectButton.addEventListener('click', () => selectObject(objectId, false));
+
+        const focusButton = document.createElement('button');
+        focusButton.textContent = '定位';
+        focusButton.addEventListener('click', () => {
+          if (!record.visible) {
+            setObjectVisible(objectId, true);
+          }
+          selectObject(objectId, true);
+        });
+
+        actions.appendChild(selectButton);
+        actions.appendChild(focusButton);
+
+        item.appendChild(head);
+        item.appendChild(actions);
+        ui.objectList.appendChild(item);
+      }
+    }
+
+    async function loadObjectRecord(objectId, index) {
+      const [objectData, geometryData, attributesData, footprintData] = await Promise.all([
+        fetchJson(`twin/objects/${objectId}/object.json`),
+        fetchJson(`twin/objects/${objectId}/geometry.json`),
+        fetchJson(`twin/objects/${objectId}/attributes.json`),
+        fetchJson(`twin/objects/${objectId}/footprint.geojson`)
+      ]);
+
+      const record = {
+        objectId,
+        object: objectData,
+        geometry: geometryData,
+        attributes: attributesData,
+        footprint: footprintData,
+        visible: index === 0,
+        pointCloudVisible: false,
+        bboxVisible: false,
+        meshVisible: false
+      };
+
+      state.objects.set(objectId, record);
+
+      const footprint = createFootprint(record);
+      if (footprint) {
+        state.footprintEntities.set(objectId, footprint);
+      }
+
+      const bbox = createBbox(record);
+      if (bbox) {
+        state.bboxEntities.set(objectId, bbox);
+      }
+    }
+
+    async function loadTwinIndex() {
+      await clearObjectState();
+      setDataStatus('正在加载 twin 对象列表...');
+
+      const objectIds = await fetchJson('twin/index/object_ids.json');
+      if (!Array.isArray(objectIds) || !objectIds.length) {
+        setDataStatus('twin/index/object_ids.json 已返回，但没有对象。');
+        renderObjectList();
+        return;
+      }
+
+      state.objectIds = objectIds;
+      const failures = [];
+
+      for (let index = 0; index < objectIds.length; index += 1) {
+        const objectId = objectIds[index];
+        try {
+          await loadObjectRecord(objectId, index);
+        } catch (error) {
+          failures.push(`${objectId}: ${error.message || error}`);
+        }
+      }
+
+      renderObjectList();
+
+      if (state.objectIds.length) {
+        const firstLoadedId = state.objectIds.find((objectId) => state.objects.has(objectId));
+        if (firstLoadedId) {
+          selectObject(firstLoadedId, false);
+        }
+      }
+
+      const loadedCount = state.objects.size;
+      if (!loadedCount) {
+        setDataStatus(`对象列表已读取，但对象详情全部加载失败。\n${failures.join('\n')}`);
+        return;
+      }
+
+      if (failures.length) {
+        setDataStatus(`已加载 ${loadedCount}/${state.objectIds.length} 个对象。\n${failures.join('\n')}`);
+        return;
+      }
+
+      setDataStatus(`已加载 ${loadedCount} 个对象。默认仅显示第一个对象的 footprint；点云、bbox、mesh 按需开启。`);
+    }
+
+    async function applyConfig() {
+      state.dataRoot = ui.dataRootInput.value.trim().replace(/\/$/, '');
+      state.anchorLon = Number(ui.anchorLonInput.value);
+      state.anchorLat = Number(ui.anchorLatInput.value);
+      state.anchorHeight = Number(ui.anchorHeightInput.value);
+      saveConfig();
+      updateConfigHint();
+      await clearObjectState();
+      resetCamera(viewer);
+
+      try {
+        await loadTwinIndex();
+      } catch (error) {
+        setDataStatus(`twin 数据加载失败: ${error.message || error}`);
+      }
+    }
+
+    const initialConfig = getQueryConfig();
+    state.dataRoot = initialConfig.dataRoot;
+    state.anchorLon = initialConfig.anchorLon;
+    state.anchorLat = initialConfig.anchorLat;
+    state.anchorHeight = initialConfig.anchorHeight;
+    fillInputs();
+
+    let viewer;
+    try {
+      viewer = new Cesium.Viewer('cesiumContainer', {
+        animation: false,
+        timeline: false,
+        selectionIndicator: true,
+        infoBox: true,
+        shouldAnimate: false
+      });
+      resetCamera(viewer);
+      setViewerStatus('Cesium 已初始化。');
+    } catch (error) {
+      setViewerStatus(`Cesium 初始化失败: ${error.message || error}`);
+      throw error;
+    }
+
+    ui.applyButton.addEventListener('click', () => {
+      applyConfig();
+    });
+    ui.resetViewButton.addEventListener('click', () => resetCamera(viewer));
+    ui.scenePointCloudCheckbox.addEventListener('change', () => {
+      setScenePointCloudVisible(ui.scenePointCloudCheckbox.checked);
+    });
+    ui.gisVectorsCheckbox.addEventListener('change', () => {
+      setGisVectorsVisible(ui.gisVectorsCheckbox.checked);
+    });
+    ui.focusScenePointCloudButton.addEventListener('click', async () => {
+      try {
+        await ensureScenePointCloudLoaded();
+        focusScenePointCloud();
+      } catch (error) {
+        setDataStatus(`场景点云定位失败: ${error.message || error}`);
+      }
+    });
+    ui.focusGisVectorsButton.addEventListener('click', async () => {
+      try {
+        await ensureGisVectorsLoaded();
+        focusGisVectors();
+      } catch (error) {
+        setDataStatus(`GIS 定位失败: ${error.message || error}`);
+      }
+    });
+    ui.hideSceneLayersButton.addEventListener('click', () => {
+      hideAllSceneLayers();
+    });
+    ui.showFirstObjectButton.addEventListener('click', () => {
+      showFirstObjectOnly();
+    });
+    ui.showAllFootprintsButton.addEventListener('click', () => {
+      showAllFootprints();
+    });
+    ui.hideObjectLayersButton.addEventListener('click', () => {
+      hideAllObjectLayers();
+    });
+
+    applyConfig();
+  </script>
+</body>
+</html>
