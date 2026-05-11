@@ -29,6 +29,11 @@ SPLAT_TRANSFORM_CANDIDATES = [
 ]
 SPLAT_TRANSFORM_DIR = next((path for path in SPLAT_TRANSFORM_CANDIDATES if path.exists()), SPLAT_TRANSFORM_CANDIDATES[0])
 SPLAT_TRANSFORM_MOUNT_PATH = '/splat-transform'
+DEV_KIT_STATIC_CANDIDATES = [
+    Path('/mnt/github/map_data_processing/cesium_dev_kit/public/static/data'),
+]
+DEV_KIT_STATIC_DIR = next((path for path in DEV_KIT_STATIC_CANDIDATES if path.exists()), DEV_KIT_STATIC_CANDIDATES[0])
+DEV_KIT_STATIC_MOUNT_PATH = '/dev-kit-static'
 
 mimetypes.add_type('application/javascript', '.mjs')
 
@@ -48,6 +53,8 @@ class DemoRequestHandler(SimpleHTTPRequestHandler):
     playcanvas_mount_path = PLAYCANVAS_MOUNT_PATH
     splat_transform_dir = SPLAT_TRANSFORM_DIR
     splat_transform_mount_path = SPLAT_TRANSFORM_MOUNT_PATH
+    dev_kit_static_dir = DEV_KIT_STATIC_DIR
+    dev_kit_static_mount_path = DEV_KIT_STATIC_MOUNT_PATH
 
     def end_headers(self):
         self.send_header('Access-Control-Allow-Origin', '*')
@@ -76,6 +83,10 @@ class DemoRequestHandler(SimpleHTTPRequestHandler):
         if clean_path.startswith(self.splat_transform_mount_path):
             relative = clean_path[len(self.splat_transform_mount_path):].lstrip('/')
             return str(self._safe_join(self.splat_transform_dir, relative))
+
+        if clean_path.startswith(self.dev_kit_static_mount_path):
+            relative = clean_path[len(self.dev_kit_static_mount_path):].lstrip('/')
+            return str(self._safe_join(self.dev_kit_static_dir, relative))
 
         relative = clean_path.lstrip('/')
         return str(self._safe_join(self.demo_dir, relative))
@@ -134,6 +145,7 @@ def main():
     print(f'  cesium_url : http://{args.host}:{args.port}{DemoRequestHandler.cesium_mount_path}/Build/Cesium/Cesium.js')
     print(f'  playcanvas : {DemoRequestHandler.playcanvas_dir}')
     print(f'  pc_url     : http://{args.host}:{args.port}{DemoRequestHandler.playcanvas_mount_path}/playcanvas.min.js')
+    print(f'  dev_kit_static: {DemoRequestHandler.dev_kit_static_dir}')
     print(f'  url        : http://{args.host}:{args.port}/')
     print(f'  dataRoot   : http://{args.host}:{args.port}{mount_path}')
 
