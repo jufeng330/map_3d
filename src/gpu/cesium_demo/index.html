@@ -241,6 +241,58 @@
       </div>
 
       <div class="section">
+        <h2>场景特效</h2>
+        <label class="toggle-row">
+          <input id="fogEnabledCheckbox" type="checkbox">
+          <span>启用雾效</span>
+        </label>
+        <div style="margin-top: 8px;">
+          <label for="fogDensityInput">雾浓度</label>
+          <input id="fogDensityInput" type="number" step="0.0001" min="0">
+        </div>
+        <div style="margin-top: 8px;">
+          <label for="fogBrightnessInput">最小亮度</label>
+          <input id="fogBrightnessInput" type="number" step="0.01" min="0" max="1">
+        </div>
+        <label class="toggle-row" style="margin-top: 8px;">
+          <input id="lightingEnabledCheckbox" type="checkbox">
+          <span>启用光照</span>
+        </label>
+        <label class="toggle-row" style="margin-top: 8px;">
+          <input id="shadowsEnabledCheckbox" type="checkbox">
+          <span>启用阴影</span>
+        </label>
+        <label class="toggle-row" style="margin-top: 8px;">
+          <input id="postProcessEnabledCheckbox" type="checkbox">
+          <span>启用后处理</span>
+        </label>
+        <div style="margin-top: 8px;">
+          <label for="brightnessInput">亮度</label>
+          <input id="brightnessInput" type="number" step="0.01" min="0.5" max="2">
+        </div>
+        <div style="margin-top: 8px;">
+          <label for="contrastInput">对比度</label>
+          <input id="contrastInput" type="number" step="0.01" min="0.5" max="2">
+        </div>
+        <label class="toggle-row" style="margin-top: 8px;">
+          <input id="selectionEnabledCheckbox" type="checkbox">
+          <span>选中描边</span>
+        </label>
+        <div style="margin-top: 8px;">
+          <label for="selectionColorInput">描边颜色</label>
+          <input id="selectionColorInput" type="color">
+        </div>
+        <div style="margin-top: 8px;">
+          <label for="selectionLengthInput">描边宽度</label>
+          <input id="selectionLengthInput" type="number" step="0.05" min="0.05" max="4">
+        </div>
+        <div class="object-actions" style="margin-top: 8px;">
+          <button id="applyEffectsButton" class="secondary">应用特效参数</button>
+          <button id="resetEffectsButton" class="secondary">恢复默认演示值</button>
+        </div>
+      </div>
+
+      <div class="section">
         <h2>对象列表</h2>
         <div class="object-actions" style="margin-bottom: 8px;">
           <button id="showFirstObjectButton" class="secondary">仅显示首个对象</button>
@@ -266,34 +318,27 @@
     <div id="cesiumContainer"></div>
   </div>
 
+  <script type="importmap">
+    {
+      "imports": {
+        "playcanvas": "/playcanvas/playcanvas.mjs"
+      }
+    }
+  </script>
+  <script src="./effects-controller.js"></script>
+  <script src="./gaussian-ply-parser.js"></script>
+  <script src="./gsplat-runtime-adapter.js"></script>
+  <script src="./gsplat-layer.js"></script>
+  <script src="./gaussian-splat-layer.js"></script>
   <script>
     window.CESIUM_BASE_URL = '/cesium/Build/Cesium/';
     Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJiNzY0YWIyYy1kNzczLTRiYWYtYmU0YS1mZjU5MzA2ZTU2ODYiLCJpZCI6NDIzMDc1LCJpYXQiOjE3NzcwMzUxMTN9.FkegcqNroVSkDwfeY78Z_7E0hC9-T71A3Qzfw0-lDnU';
 
     const DEFAULTS = {
       dataRoot: '/static/uav3d_cpu_project/output',
-      anchorLon: 116.3972,
-      anchorLat: 39.9075,
+      anchorLon: -1.4701,
+      anchorLat: 53.3811,
       anchorHeight: 0
-    };
-
-    const PLY_TYPE_INFO = {
-      char: { size: 1, getter: 'getInt8' },
-      int8: { size: 1, getter: 'getInt8' },
-      uchar: { size: 1, getter: 'getUint8' },
-      uint8: { size: 1, getter: 'getUint8' },
-      short: { size: 2, getter: 'getInt16' },
-      int16: { size: 2, getter: 'getInt16' },
-      ushort: { size: 2, getter: 'getUint16' },
-      uint16: { size: 2, getter: 'getUint16' },
-      int: { size: 4, getter: 'getInt32' },
-      int32: { size: 4, getter: 'getInt32' },
-      uint: { size: 4, getter: 'getUint32' },
-      uint32: { size: 4, getter: 'getUint32' },
-      float: { size: 4, getter: 'getFloat32' },
-      float32: { size: 4, getter: 'getFloat32' },
-      double: { size: 8, getter: 'getFloat64' },
-      float64: { size: 8, getter: 'getFloat64' }
     };
 
     const ui = {
@@ -316,7 +361,20 @@
       hideObjectLayersButton: document.getElementById('hideObjectLayersButton'),
       objectList: document.getElementById('objectList'),
       attributesPanel: document.getElementById('attributesPanel'),
-      geometryPanel: document.getElementById('geometryPanel')
+      geometryPanel: document.getElementById('geometryPanel'),
+      fogEnabledCheckbox: document.getElementById('fogEnabledCheckbox'),
+      fogDensityInput: document.getElementById('fogDensityInput'),
+      fogBrightnessInput: document.getElementById('fogBrightnessInput'),
+      lightingEnabledCheckbox: document.getElementById('lightingEnabledCheckbox'),
+      shadowsEnabledCheckbox: document.getElementById('shadowsEnabledCheckbox'),
+      postProcessEnabledCheckbox: document.getElementById('postProcessEnabledCheckbox'),
+      brightnessInput: document.getElementById('brightnessInput'),
+      contrastInput: document.getElementById('contrastInput'),
+      selectionEnabledCheckbox: document.getElementById('selectionEnabledCheckbox'),
+      selectionColorInput: document.getElementById('selectionColorInput'),
+      selectionLengthInput: document.getElementById('selectionLengthInput'),
+      applyEffectsButton: document.getElementById('applyEffectsButton'),
+      resetEffectsButton: document.getElementById('resetEffectsButton')
     };
 
     const state = {
@@ -328,16 +386,286 @@
       objects: new Map(),
       selectedObjectId: null,
       scenePointCloudVisible: false,
-      scenePointCloudCollection: null,
+      scenePointCloudLayer: null,
+      scenePointCloudLoadPromise: null,
       scenePointCloudBounds: null,
       gisVectorsVisible: false,
       gisVectorsDataSource: null,
       gisVectorsRectangle: null,
       footprintEntities: new Map(),
-      pointCloudCollections: new Map(),
+      pointCloudLayers: new Map(),
       bboxEntities: new Map(),
       meshEntities: new Map()
     };
+
+    let effects = null;
+
+    function handleObjectPicked(objectId) {
+      selectObject(objectId, false);
+    }
+
+    function setEffectStatus(message) {
+      setViewerStatus(message);
+    }
+
+    function initializeEffectsController() {
+      if (!window.createCesiumEffectsController) {
+        return;
+      }
+      effects = window.createCesiumEffectsController({
+        Cesium,
+        viewer,
+        onObjectPicked: handleObjectPicked,
+        setStatus: setEffectStatus,
+      });
+      effects.bindDefaultPicking();
+      applyStoredOrDefaultEffectsConfig();
+      initializeEffectsPanelState();
+    }
+
+    function registerExistingEntitiesToEffects() {
+      if (!effects) {
+        return;
+      }
+      for (const [objectId, footprint] of state.footprintEntities.entries()) {
+        effects.registerObjectEntities(objectId, [footprint?.fillEntity, footprint?.outlineEntity]);
+      }
+      for (const [objectId, bbox] of state.bboxEntities.entries()) {
+        effects.registerObjectEntities(objectId, [bbox?.boxEntity]);
+      }
+      for (const [objectId, mesh] of state.meshEntities.entries()) {
+        effects.registerObjectEntities(objectId, mesh?.entities || []);
+      }
+      if (state.selectedObjectId) {
+        effects.setSelectedObject(state.selectedObjectId);
+      }
+    }
+
+    function refreshEffectsRegistration() {
+      if (!effects) {
+        return;
+      }
+      effects.unregisterAllObjectEntities();
+      registerExistingEntitiesToEffects();
+    }
+
+    function onObjectVisibilityChanged() {
+      if (effects && state.selectedObjectId) {
+        effects.setSelectedObject(state.selectedObjectId);
+      }
+    }
+
+    function getStoredEffectsConfig() {
+      try {
+        const raw = localStorage.getItem('sceneEffects');
+        if (!raw) {
+          return null;
+        }
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function populateEffectsControls() {
+      if (!effects) {
+        return;
+      }
+      const config = effects.getConfig();
+      ui.fogEnabledCheckbox.checked = !!config.fog.enabled;
+      ui.fogDensityInput.value = config.fog.density;
+      ui.fogBrightnessInput.value = config.fog.minimumBrightness;
+      ui.lightingEnabledCheckbox.checked = !!config.lighting.enabled;
+      ui.shadowsEnabledCheckbox.checked = !!config.shadows.enabled;
+      ui.postProcessEnabledCheckbox.checked = !!config.postProcess.enabled;
+      ui.brightnessInput.value = config.postProcess.brightness;
+      ui.contrastInput.value = config.postProcess.contrast;
+      ui.selectionEnabledCheckbox.checked = !!config.selection.enabled;
+      ui.selectionColorInput.value = config.selection.color;
+      ui.selectionLengthInput.value = config.selection.length;
+    }
+
+    function saveEffectsConfig(config) {
+      localStorage.setItem('sceneEffects', JSON.stringify(config));
+    }
+
+    function restoreEffectsConfig() {
+      if (!effects) {
+        return;
+      }
+      const storedConfig = getStoredEffectsConfig();
+      if (!storedConfig) {
+        populateEffectsControls();
+        return;
+      }
+      effects.updateSceneEffects(storedConfig);
+      populateEffectsControls();
+    }
+
+    function syncEffectsControlsDisabledState() {
+      const fogEnabled = ui.fogEnabledCheckbox.checked;
+      const postProcessEnabled = ui.postProcessEnabledCheckbox.checked;
+      const selectionEnabled = ui.selectionEnabledCheckbox.checked;
+      ui.fogDensityInput.disabled = !fogEnabled;
+      ui.fogBrightnessInput.disabled = !fogEnabled;
+      ui.brightnessInput.disabled = !postProcessEnabled;
+      ui.contrastInput.disabled = !postProcessEnabled;
+      ui.selectionColorInput.disabled = !selectionEnabled;
+      ui.selectionLengthInput.disabled = !selectionEnabled;
+    }
+
+    function getRecommendedDemoEffectsPreset() {
+      return {
+        fog: {
+          enabled: true,
+          density: 0.0025,
+          minimumBrightness: 0.55,
+        },
+        lighting: {
+          enabled: true,
+        },
+        shadows: {
+          enabled: true,
+        },
+        postProcess: {
+          enabled: true,
+          brightness: 1.08,
+          contrast: 1.18,
+        },
+        selection: {
+          enabled: true,
+          color: '#f59e0b',
+          length: 1.2,
+        },
+      };
+    }
+
+    function getStrongDemoEffectsPreset() {
+      return {
+        fog: {
+          enabled: true,
+          density: 0.004,
+          minimumBrightness: 0.65,
+        },
+        lighting: {
+          enabled: true,
+        },
+        shadows: {
+          enabled: true,
+        },
+        postProcess: {
+          enabled: true,
+          brightness: 1.10,
+          contrast: 1.25,
+        },
+        selection: {
+          enabled: true,
+          color: '#ffb703',
+          length: 2.0,
+        },
+      };
+    }
+
+    function applyStoredOrDefaultEffectsConfig() {
+      const storedConfig = getStoredEffectsConfig();
+      effects.updateSceneEffects(storedConfig || getRecommendedDemoEffectsPreset());
+      populateEffectsControls();
+      syncEffectsControlsDisabledState();
+      if (!storedConfig) {
+        saveEffectsConfig(effects.getConfig());
+      }
+    }
+
+    function resetEffectsToRecommendedPreset() {
+      if (!effects) {
+        return;
+      }
+      effects.updateSceneEffects(getRecommendedDemoEffectsPreset());
+      populateEffectsControls();
+      syncEffectsControlsDisabledState();
+      saveEffectsConfig(effects.getConfig());
+      if (state.selectedObjectId) {
+        effects.setSelectedObject(state.selectedObjectId);
+      }
+      setViewerStatus('已恢复默认演示特效参数。');
+    }
+
+    function applyQuickEffectsPreset() {
+      if (!effects) {
+        return;
+      }
+      effects.updateSceneEffects(getStrongDemoEffectsPreset());
+      populateEffectsControls();
+      syncEffectsControlsDisabledState();
+      saveEffectsConfig(effects.getConfig());
+      setViewerStatus('已应用增强演示特效参数。');
+    }
+
+    function initializeEffectsUi() {
+      ui.applyEffectsButton.addEventListener('click', () => {
+        applyEffectsFromControls();
+      });
+      ui.resetEffectsButton.addEventListener('click', () => {
+        resetEffectsToRecommendedPreset();
+      });
+      ui.fogEnabledCheckbox.addEventListener('change', syncEffectsControlsDisabledState);
+      ui.postProcessEnabledCheckbox.addEventListener('change', syncEffectsControlsDisabledState);
+      ui.selectionEnabledCheckbox.addEventListener('change', syncEffectsControlsDisabledState);
+      window.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'e') {
+          event.preventDefault();
+          applyQuickEffectsPreset();
+        }
+      });
+      ui.applyEffectsButton.title = '当前默认值偏演示风格；如想更明显可把雾浓度调到 0.004、描边宽度调到 2.0';
+      syncEffectsControlsDisabledState();
+    }
+
+    function initializeEffectsPanelState() {
+      populateEffectsControls();
+      syncEffectsControlsDisabledState();
+    }
+
+    function buildEffectsConfigFromControls() {
+      return {
+        fog: {
+          enabled: ui.fogEnabledCheckbox.checked,
+          density: Number(ui.fogDensityInput.value),
+          minimumBrightness: Number(ui.fogBrightnessInput.value),
+        },
+        lighting: {
+          enabled: ui.lightingEnabledCheckbox.checked,
+        },
+        shadows: {
+          enabled: ui.shadowsEnabledCheckbox.checked,
+        },
+        postProcess: {
+          enabled: ui.postProcessEnabledCheckbox.checked,
+          brightness: Number(ui.brightnessInput.value),
+          contrast: Number(ui.contrastInput.value),
+        },
+        selection: {
+          enabled: ui.selectionEnabledCheckbox.checked,
+          color: ui.selectionColorInput.value,
+          length: Number(ui.selectionLengthInput.value),
+        },
+      };
+    }
+
+    function applyEffectsFromControls() {
+      if (!effects) {
+        return;
+      }
+      const config = buildEffectsConfigFromControls();
+      effects.updateSceneEffects(config);
+      saveEffectsConfig(effects.getConfig());
+      if (state.selectedObjectId) {
+        effects.setSelectedObject(state.selectedObjectId);
+      }
+      syncEffectsControlsDisabledState();
+      setViewerStatus('已应用场景特效参数。');
+    }
 
     function getQueryConfig() {
       const params = new URLSearchParams(window.location.search);
@@ -355,6 +683,7 @@
 
     function setDataStatus(message) {
       ui.dataStatus.textContent = message;
+      console.info('[cesium-demo:data]', message);
     }
 
     function updateConfigHint() {
@@ -422,11 +751,27 @@
     }
 
     async function fetchArrayBuffer(relativePath) {
-      const response = await fetch(resolveUrl(relativePath), { cache: 'no-store' });
+      const url = resolveUrl(relativePath);
+      console.info('[cesium-demo:fetch]', 'arrayBuffer start', {
+        relativePath,
+        url,
+      });
+      const response = await fetch(url, { cache: 'no-store' });
       if (!response.ok) {
         throw new Error(`${relativePath} 请求失败: ${response.status}`);
       }
-      return response.arrayBuffer();
+      const contentLength = response.headers.get('content-length');
+      console.info('[cesium-demo:fetch]', 'arrayBuffer response', {
+        relativePath,
+        url,
+        contentLength,
+      });
+      const buffer = await response.arrayBuffer();
+      console.info('[cesium-demo:fetch]', 'arrayBuffer done', {
+        relativePath,
+        byteLength: buffer.byteLength,
+      });
+      return buffer;
     }
 
     async function fetchText(relativePath) {
@@ -450,10 +795,10 @@
     }
 
     function clearScenePointCloud() {
-      if (state.scenePointCloudCollection) {
-        viewer.scene.primitives.remove(state.scenePointCloudCollection);
+      if (state.scenePointCloudLayer) {
+        state.scenePointCloudLayer.destroy();
       }
-      state.scenePointCloudCollection = null;
+      state.scenePointCloudLayer = null;
       state.scenePointCloudBounds = null;
       state.scenePointCloudVisible = false;
       if (ui.scenePointCloudCheckbox) {
@@ -475,10 +820,10 @@
 
     function clearPointClouds() {
       clearScenePointCloud();
-      for (const collection of state.pointCloudCollections.values()) {
-        viewer.scene.primitives.remove(collection);
+      for (const layer of state.pointCloudLayers.values()) {
+        layer.destroy();
       }
-      state.pointCloudCollections.clear();
+      state.pointCloudLayers.clear();
     }
 
     function clearBboxes() {
@@ -511,6 +856,10 @@
       state.objectIds = [];
       state.objects = new Map();
       state.selectedObjectId = null;
+      if (effects) {
+        effects.clearSelection();
+        effects.unregisterAllObjectEntities();
+      }
       ui.objectList.innerHTML = '';
       ui.attributesPanel.textContent = '尚未选择对象。';
       ui.geometryPanel.textContent = '尚未选择对象。';
@@ -542,6 +891,7 @@
         },
         show: record.visible
       });
+      fillEntity._demoObjectId = record.objectId;
 
       const outlineEntity = viewer.entities.add({
         id: `footprint-outline-${record.objectId}`,
@@ -552,6 +902,7 @@
         },
         show: record.visible
       });
+      outlineEntity._demoObjectId = record.objectId;
 
       return { fillEntity, outlineEntity };
     }
@@ -584,6 +935,7 @@
         },
         show: record.visible && record.bboxVisible
       });
+      boxEntity._demoObjectId = record.objectId;
 
       return { boxEntity };
     }
@@ -655,6 +1007,7 @@
           },
           show: false
         });
+        entity._demoObjectId = objectId;
         entities.push(entity);
       }
 
@@ -720,9 +1073,9 @@
         footprint.outlineEntity.show = visible;
       }
 
-      const pointCloud = state.pointCloudCollections.get(objectId);
+      const pointCloud = state.pointCloudLayers.get(objectId);
       if (pointCloud) {
-        pointCloud.show = visible && record.pointCloudVisible;
+        pointCloud.setVisible(visible && record.pointCloudVisible);
       }
 
       const bbox = state.bboxEntities.get(objectId);
@@ -736,6 +1089,7 @@
       if (checkbox) {
         checkbox.checked = visible;
       }
+      onObjectVisibilityChanged();
     }
 
     function getPointCloudPath(record) {
@@ -743,125 +1097,31 @@
     }
 
     function getMeshPath(record) {
-      return record.geometry?.primary_geometry?.path || record.geometry?.geometries?.mesh?.obj || null;
+      const explicitObj = record.geometry?.geometries?.mesh?.obj;
+      if (explicitObj) {
+        return explicitObj;
+      }
+      const primaryPath = record.geometry?.primary_geometry?.path;
+      if (typeof primaryPath === 'string' && primaryPath.toLowerCase().endsWith('.obj')) {
+        return primaryPath;
+      }
+      return null;
     }
 
-    function parsePlyHeader(buffer) {
-      const headerBytes = new Uint8Array(buffer.slice(0, Math.min(buffer.byteLength, 65536)));
-      const headerText = new TextDecoder('utf-8').decode(headerBytes);
-      const endIndex = headerText.indexOf('end_header');
-      if (endIndex === -1) {
-        throw new Error('PLY 缺少 end_header');
+    function ensureObjectBaseVisible(record, reason) {
+      if (!record || record.visible) {
+        return;
       }
-
-      const endLineIndex = headerText.indexOf('\n', endIndex);
-      const headerLength = endLineIndex === -1 ? endIndex + 'end_header'.length : endLineIndex + 1;
-      const header = headerText.slice(0, headerLength).replace(/\r/g, '');
-      const lines = header.split('\n').filter(Boolean);
-
-      if (!lines[0] || lines[0].trim() !== 'ply') {
-        throw new Error('不是合法的 PLY 文件');
-      }
-
-      if (!lines.some((line) => line.trim() === 'format binary_little_endian 1.0')) {
-        throw new Error('仅支持 binary_little_endian PLY');
-      }
-
-      let vertexCount = 0;
-      let inVertexElement = false;
-      const properties = [];
-
-      for (const line of lines) {
-        const parts = line.trim().split(/\s+/);
-        if (!parts.length) {
-          continue;
-        }
-        if (parts[0] === 'element') {
-          inVertexElement = parts[1] === 'vertex';
-          if (inVertexElement) {
-            vertexCount = Number(parts[2] || 0);
-          }
-          continue;
-        }
-        if (parts[0] === 'property' && inVertexElement) {
-          if (parts[1] === 'list') {
-            throw new Error('当前不支持带 list 属性的 vertex PLY');
-          }
-          properties.push({ type: parts[1], name: parts[2] });
-        }
-      }
-
-      if (!vertexCount || !properties.length) {
-        throw new Error('PLY vertex 元数据不完整');
-      }
-
-      return { headerLength, vertexCount, properties };
+      console.info('[cesium-demo:object]', reason, 'auto-enable footprint/base visibility for', record.objectId);
+      setObjectVisible(record.objectId, true);
     }
 
-    function parsePlyPoints(buffer) {
-      const { headerLength, vertexCount, properties } = parsePlyHeader(buffer);
-      const dataView = new DataView(buffer, headerLength);
-      const propertyLayout = [];
-      let stride = 0;
-
-      for (const property of properties) {
-        const info = PLY_TYPE_INFO[property.type];
-        if (!info) {
-          throw new Error(`不支持的 PLY 属性类型: ${property.type}`);
-        }
-        propertyLayout.push({ ...property, ...info, offset: stride });
-        stride += info.size;
-      }
-
-      const xProperty = propertyLayout.find((property) => property.name === 'x');
-      const yProperty = propertyLayout.find((property) => property.name === 'y');
-      const zProperty = propertyLayout.find((property) => property.name === 'z');
-      if (!xProperty || !yProperty || !zProperty) {
-        throw new Error('PLY 顶点缺少 x/y/z');
-      }
-
-      const points = new Array(vertexCount);
-      for (let index = 0; index < vertexCount; index += 1) {
-        const rowOffset = index * stride;
-        points[index] = {
-          x: dataView[xProperty.getter](rowOffset + xProperty.offset, true),
-          y: dataView[yProperty.getter](rowOffset + yProperty.offset, true),
-          z: dataView[zProperty.getter](rowOffset + zProperty.offset, true)
-        };
-      }
-
-      return points;
-    }
-
-    function computePointBounds(points) {
-      if (!points.length) {
+    function getPointCloudWorldSphere(layer) {
+      const bounds = layer?.getWorldBounds?.();
+      if (!bounds) {
         return null;
       }
-
-      let minX = Number.POSITIVE_INFINITY;
-      let minY = Number.POSITIVE_INFINITY;
-      let minZ = Number.POSITIVE_INFINITY;
-      let maxX = Number.NEGATIVE_INFINITY;
-      let maxY = Number.NEGATIVE_INFINITY;
-      let maxZ = Number.NEGATIVE_INFINITY;
-
-      for (const point of points) {
-        minX = Math.min(minX, point.x);
-        minY = Math.min(minY, point.y);
-        minZ = Math.min(minZ, point.z);
-        maxX = Math.max(maxX, point.x);
-        maxY = Math.max(maxY, point.y);
-        maxZ = Math.max(maxZ, point.z);
-      }
-
-      return {
-        minX,
-        minY,
-        minZ,
-        maxX,
-        maxY,
-        maxZ
-      };
+      return bounds;
     }
 
     function focusScenePointCloud() {
@@ -940,30 +1200,95 @@
     }
 
     async function ensureScenePointCloudLoaded() {
-      if (state.scenePointCloudCollection) {
-        return state.scenePointCloudCollection;
+      console.info('[cesium-demo:scene-pointcloud]', 'ensure invoked', {
+        visible: state.scenePointCloudVisible,
+        hasLayer: !!state.scenePointCloudLayer,
+        hasPendingPromise: !!state.scenePointCloudLoadPromise,
+      });
+      if (state.scenePointCloudLayer) {
+        console.info('[cesium-demo:scene-pointcloud]', 'reuse cached scene layer');
+        return state.scenePointCloudLayer;
+      }
+      if (state.scenePointCloudLoadPromise) {
+        console.info('[cesium-demo:scene-pointcloud]', 'await existing scene load promise');
+        return state.scenePointCloudLoadPromise;
       }
 
-      setDataStatus('正在加载整场景点云...');
-      const buffer = await fetchArrayBuffer('3dgs/point_cloud.ply');
-      const points = parsePlyPoints(buffer);
-      const collection = new Cesium.PointPrimitiveCollection();
-      collection.show = false;
-      viewer.scene.primitives.add(collection);
-
-      for (const point of points) {
-        collection.add({
-          position: localToWorld(point.x, point.y, point.z),
-          pixelSize: 2,
-          color: Cesium.Color.fromCssColorString('#a855f7').withAlpha(0.72),
-          disableDepthTestDistance: Number.POSITIVE_INFINITY
+      state.scenePointCloudLoadPromise = (async () => {
+        const loadStartMs = Date.now();
+        setDataStatus('正在加载整场景点云...');
+        const filename = '3dgs/point_cloud.ply';
+        const pointCloudPath = resolveUrl(filename);
+        console.info('[cesium-demo:scene-pointcloud]', 'load start', {
+          filename,
+          pointCloudPath,
+          dataRoot: state.dataRoot,
         });
-      }
 
-      state.scenePointCloudCollection = collection;
-      state.scenePointCloudBounds = computePointBounds(points);
-      setDataStatus(`整场景点云已加载，共 ${points.length} 个点。`);
-      return collection;
+        const buffer = await fetchArrayBuffer(filename);
+        console.info('[cesium-demo:scene-pointcloud]', 'buffer fetched', {
+          filename,
+          byteLength: buffer.byteLength,
+        });
+        const inspected = window.inspectGaussianPly(buffer);
+        const parsed = inspected.mode === 'gaussian'
+          ? inspected
+          : window.parseGaussianPly(buffer);
+        console.info('[cesium-demo:scene-pointcloud]', 'inspect result', inspected);
+        console.info('[cesium-demo:scene-pointcloud]', 'parsed result', {
+          mode: parsed.mode,
+          vertexCount: parsed.vertexCount,
+          positions: parsed.positions?.length || 0,
+        });
+
+        const layer = await window.createGaussianSplatLayer({
+          Cesium,
+          viewer,
+          source: {
+            buffer,
+            filename,
+          },
+          parsed,
+          localToWorld,
+          pointSize: 2,
+          name: 'scene-point-cloud',
+        });
+
+        console.info('[cesium-demo:scene-pointcloud]', 'using gsplat layer');
+        console.info('[cesium-demo:scene-pointcloud]', 'layer created', {
+          mode: parsed.mode,
+          vertexCount: layer.vertexCount || parsed.vertexCount,
+          hasSetVisible: typeof layer.setVisible === 'function',
+        });
+
+        layer.setVisible(!!state.scenePointCloudVisible);
+        console.info('[cesium-demo:scene-pointcloud]', 'initial visibility applied', {
+          visible: !!state.scenePointCloudVisible,
+        });
+
+        state.scenePointCloudLayer = layer;
+        state.scenePointCloudBounds = layer.getBounds();
+        setDataStatus(`整场景点云已加载，共 ${layer.vertexCount || parsed.vertexCount} 个点，当前模式：${parsed.mode}。`);
+        console.info('[cesium-demo:scene-pointcloud]', 'load success', {
+          vertexCount: layer.vertexCount || parsed.vertexCount,
+          mode: parsed.mode,
+          hasBounds: !!layer.getBounds?.(),
+          costMs: Date.now() - loadStartMs,
+        });
+        return layer;
+      })();
+
+      try {
+        return await state.scenePointCloudLoadPromise;
+      } catch (error) {
+        console.error('[cesium-demo:scene-pointcloud]', 'load failed', {
+          message: error?.message || String(error),
+        });
+        throw error;
+      } finally {
+        console.info('[cesium-demo:scene-pointcloud]', 'load promise finished');
+        state.scenePointCloudLoadPromise = null;
+      }
     }
 
     async function ensureGisVectorsLoaded() {
@@ -996,10 +1321,10 @@
 
       state.gisVectorsDataSource = dataSource;
       state.gisVectorsRectangle = Cesium.Rectangle.fromDegrees(
-        -82.7027093606432,
-        28.037096695720724,
-        -82.69250463562045,
-        28.046102701726728
+        -1.485,
+        53.372,
+        -1.455,
+        53.392
       );
       setDataStatus(`GIS 面数据已加载，共 ${dataSource.entities.values.length} 个要素。`);
       return dataSource;
@@ -1010,8 +1335,9 @@
       if (!record) {
         throw new Error('对象不存在');
       }
-      if (state.pointCloudCollections.has(objectId)) {
-        return state.pointCloudCollections.get(objectId);
+      if (state.pointCloudLayers.has(objectId)) {
+        console.info('[cesium-demo:pointcloud]', objectId, 'reuse cached layer');
+        return state.pointCloudLayers.get(objectId);
       }
 
       const pointCloudPath = getPointCloudPath(record);
@@ -1020,24 +1346,49 @@
       }
 
       setDataStatus(`正在加载对象点云: ${objectId}`);
+      console.info('[cesium-demo:pointcloud]', objectId, 'load start', pointCloudPath);
       const buffer = await fetchArrayBuffer(pointCloudPath);
-      const points = parsePlyPoints(buffer);
-      const collection = new Cesium.PointPrimitiveCollection();
-      collection.show = false;
-      viewer.scene.primitives.add(collection);
+      const filename = pointCloudPath;
+      const inspected = window.inspectGaussianPly(buffer);
+      const parsed = inspected.mode === 'gaussian'
+        ? inspected
+        : window.parseGaussianPly(buffer);
+      console.info('[cesium-demo:pointcloud]', objectId, 'inspect result', inspected);
+      console.info('[cesium-demo:pointcloud]', objectId, 'parsed result', {
+        mode: parsed.mode,
+        vertexCount: parsed.vertexCount,
+        positions: parsed.positions?.length || 0,
+      });
+      const layer = await window.createGaussianSplatLayer({
+        Cesium,
+        viewer,
+        source: {
+          buffer,
+          filename,
+        },
+        parsed,
+        localToWorld,
+        pointSize: 4,
+        name: `object-${objectId}`,
+      });
 
-      for (const point of points) {
-        collection.add({
-          position: localToWorld(point.x, point.y, point.z),
-          pixelSize: 4,
-          color: Cesium.Color.fromCssColorString('#f97316').withAlpha(0.9),
-          disableDepthTestDistance: Number.POSITIVE_INFINITY
-        });
+      if (parsed.mode === 'points') {
+        console.info('[cesium-demo:pointcloud]', objectId, 'using points fallback layer');
+      } else {
+        console.info('[cesium-demo:pointcloud]', objectId, 'using gsplat layer');
       }
 
-      state.pointCloudCollections.set(objectId, collection);
-      setDataStatus(`对象 ${objectId} 点云已加载，共 ${points.length} 个点。`);
-      return collection;
+      syncObjectLayers(objectId);
+
+      state.pointCloudLayers.set(objectId, layer);
+      setDataStatus(`对象 ${objectId} 点云已加载，共 ${layer.vertexCount || parsed.vertexCount} 个点，当前模式：${parsed.mode}。`);
+      console.info('[cesium-demo:pointcloud]', objectId, 'load success', {
+        vertexCount: layer.vertexCount || parsed.vertexCount,
+        mode: parsed.mode,
+        hasBounds: !!layer.getBounds?.(),
+        hasWorldBounds: !!layer.getWorldBounds?.(),
+      });
+      return layer;
     }
 
     async function ensureMeshLoaded(objectId) {
@@ -1046,6 +1397,7 @@
         throw new Error('对象不存在');
       }
       if (meshWireframeExists(objectId)) {
+        console.info('[cesium-demo:mesh]', objectId, 'reuse cached mesh');
         return getMeshEntity(objectId);
       }
 
@@ -1055,38 +1407,62 @@
       }
 
       setDataStatus(`正在加载对象 mesh: ${objectId}`);
+      console.info('[cesium-demo:mesh]', objectId, 'load start', meshPath);
       const text = await fetchText(meshPath);
       const mesh = parseObjMesh(text);
       const collection = createMeshWireframe(objectId, mesh.segments);
+      if (effects) {
+        effects.registerObjectEntities(objectId, collection.entities);
+      }
       setDataStatus(`对象 ${objectId} mesh 已加载，当前为 ${meshWireframeSegmentCount(objectId)} 条分段边线。`);
+      console.info('[cesium-demo:mesh]', objectId, 'load success', {
+        meshPath,
+        segmentCount: meshWireframeSegmentCount(objectId),
+      });
       return collection;
     }
 
     async function setScenePointCloudVisible(visible) {
+      console.info('[cesium-demo:scene-pointcloud]', 'toggle start', {
+        requestedVisible: !!visible,
+        hasLayer: !!state.scenePointCloudLayer,
+      });
       state.scenePointCloudVisible = visible;
 
       if (!visible) {
-        if (state.scenePointCloudCollection) {
-          state.scenePointCloudCollection.show = false;
+        if (state.scenePointCloudLayer) {
+          state.scenePointCloudLayer.setVisible(false);
+          console.info('[cesium-demo:scene-pointcloud]', 'layer hidden');
         }
         if (ui.scenePointCloudCheckbox) {
           ui.scenePointCloudCheckbox.checked = false;
         }
+        console.info('[cesium-demo:scene-pointcloud]', 'toggle end', {
+          finalVisible: false,
+        });
         return;
       }
 
       try {
-        const collection = await ensureScenePointCloudLoaded();
-        collection.show = true;
+        const layer = await ensureScenePointCloudLoaded();
+        layer.setVisible(true);
+        console.info('[cesium-demo:scene-pointcloud]', 'layer shown');
         if (ui.scenePointCloudCheckbox) {
           ui.scenePointCloudCheckbox.checked = true;
         }
+        console.info('[cesium-demo:scene-pointcloud]', 'toggle end', {
+          finalVisible: true,
+          hasBounds: !!layer.getBounds?.(),
+        });
       } catch (error) {
         state.scenePointCloudVisible = false;
         if (ui.scenePointCloudCheckbox) {
           ui.scenePointCloudCheckbox.checked = false;
         }
         setDataStatus(`整场景点云加载失败: ${error.message || error}`);
+        console.error('[cesium-demo:scene-pointcloud]', 'toggle failed', {
+          message: error?.message || String(error),
+        });
       }
     }
 
@@ -1128,14 +1504,18 @@
         return;
       }
 
-      const checkbox = ui.objectList.querySelector(`[data-pointcloud-checkbox="${objectId}"]`);
+      console.info('[cesium-demo:pointcloud]', objectId, 'toggle visible ->', visible, {
+        footprintVisible: record.visible,
+        pointCloudVisible: record.pointCloudVisible,
+      });
       record.pointCloudVisible = visible;
 
       if (!visible) {
-        const collection = state.pointCloudCollections.get(objectId);
-        if (collection) {
-          collection.show = false;
+        const layer = state.pointCloudLayers.get(objectId);
+        if (layer) {
+          layer.setVisible(false);
         }
+        const checkbox = ui.objectList.querySelector(`[data-pointcloud-checkbox="${objectId}"]`);
         if (checkbox) {
           checkbox.checked = false;
         }
@@ -1143,16 +1523,24 @@
       }
 
       try {
-        const collection = await ensurePointCloudLoaded(objectId);
-        collection.show = record.visible;
+        ensureObjectBaseVisible(record, 'pointcloud');
+        const layer = await ensurePointCloudLoaded(objectId);
+        layer.setVisible(true);
+        const checkbox = ui.objectList.querySelector(`[data-pointcloud-checkbox="${objectId}"]`);
         if (checkbox) {
           checkbox.checked = true;
         }
+        console.info('[cesium-demo:pointcloud]', objectId, 'visible applied', {
+          layerVisible: true,
+          footprintVisible: record.visible,
+        });
       } catch (error) {
         record.pointCloudVisible = false;
+        const checkbox = ui.objectList.querySelector(`[data-pointcloud-checkbox="${objectId}"]`);
         if (checkbox) {
           checkbox.checked = false;
         }
+        console.error('[cesium-demo:pointcloud]', objectId, 'toggle failed', error);
         setDataStatus(`对象 ${objectId} 点云加载失败: ${error.message || error}`);
       }
     }
@@ -1163,11 +1551,15 @@
         return;
       }
 
-      const checkbox = ui.objectList.querySelector(`[data-mesh-checkbox="${objectId}"]`);
+      console.info('[cesium-demo:mesh]', objectId, 'toggle visible ->', visible, {
+        footprintVisible: record.visible,
+        meshVisible: record.meshVisible,
+      });
       record.meshVisible = visible;
 
       if (!visible) {
         hideMeshWireframe(objectId);
+        const checkbox = ui.objectList.querySelector(`[data-mesh-checkbox="${objectId}"]`);
         if (checkbox) {
           checkbox.checked = false;
         }
@@ -1175,16 +1567,25 @@
       }
 
       try {
+        ensureObjectBaseVisible(record, 'mesh');
         await ensureMeshLoaded(objectId);
-        syncMeshWireframe(objectId);
+        showMeshWireframe(objectId);
+        const checkbox = ui.objectList.querySelector(`[data-mesh-checkbox="${objectId}"]`);
         if (checkbox) {
           checkbox.checked = true;
         }
+        console.info('[cesium-demo:mesh]', objectId, 'visible applied', {
+          meshVisible: true,
+          footprintVisible: record.visible,
+          segmentCount: meshWireframeSegmentCount(objectId),
+        });
       } catch (error) {
         record.meshVisible = false;
+        const checkbox = ui.objectList.querySelector(`[data-mesh-checkbox="${objectId}"]`);
         if (checkbox) {
           checkbox.checked = false;
         }
+        console.error('[cesium-demo:mesh]', objectId, 'toggle failed', error);
         setDataStatus(`对象 ${objectId} mesh 加载失败: ${error.message || error}`);
       }
     }
@@ -1204,12 +1605,193 @@
       if (checkbox) {
         checkbox.checked = visible;
       }
+      onObjectVisibilityChanged();
     }
 
     function focusObject(objectId) {
+      const record = state.objects.get(objectId);
+      const pointCloud = state.pointCloudLayers.get(objectId);
+      const worldBounds = getPointCloudWorldSphere(pointCloud);
+      if (record?.pointCloudVisible && worldBounds) {
+        console.info('[cesium-demo:focus]', objectId, 'focus point cloud bounds');
+        viewer.camera.flyToBoundingSphere(worldBounds, { duration: 0.8 });
+        return;
+      }
+
+      const bbox = state.bboxEntities.get(objectId);
+      if (record?.bboxVisible && bbox?.boxEntity) {
+        console.info('[cesium-demo:focus]', objectId, 'focus bbox');
+        viewer.flyTo(bbox.boxEntity, { duration: 0.8 });
+        return;
+      }
+
       const footprint = state.footprintEntities.get(objectId);
       if (footprint?.fillEntity) {
+        console.info('[cesium-demo:focus]', objectId, 'focus footprint');
         viewer.flyTo(footprint.fillEntity, { duration: 0.8 });
+        return;
+      }
+
+      if (bbox?.boxEntity) {
+        console.info('[cesium-demo:focus]', objectId, 'focus bbox fallback');
+        viewer.flyTo(bbox.boxEntity, { duration: 0.8 });
+        return;
+      }
+
+      if (worldBounds) {
+        console.info('[cesium-demo:focus]', objectId, 'focus point cloud fallback');
+        viewer.camera.flyToBoundingSphere(worldBounds, { duration: 0.8 });
+        return;
+      }
+
+      console.warn('[cesium-demo:focus]', objectId, 'no focus target available');
+      setDataStatus(`对象 ${objectId} 当前没有可定位的 footprint、bbox 或点云范围。`);
+    }
+
+    async function focusObjectWithFallbacks(objectId) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+      ensureObjectBaseVisible(record, 'focus');
+      try {
+        if (record.pointCloudVisible) {
+          await ensurePointCloudLoaded(objectId);
+        }
+      } catch (error) {
+        console.warn('[cesium-demo:focus]', objectId, 'point cloud preload failed', error);
+      }
+      try {
+        if (record.meshVisible) {
+          await ensureMeshLoaded(objectId);
+        }
+      } catch (error) {
+        console.warn('[cesium-demo:focus]', objectId, 'mesh preload failed', error);
+      }
+      focusObject(objectId);
+    }
+
+    function updateObjectLayerCheckboxes(objectId) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+      const visibleCheckbox = ui.objectList.querySelector(`[data-visible-checkbox="${objectId}"]`);
+      const pointCloudCheckbox = ui.objectList.querySelector(`[data-pointcloud-checkbox="${objectId}"]`);
+      const bboxCheckbox = ui.objectList.querySelector(`[data-bbox-checkbox="${objectId}"]`);
+      const meshCheckbox = ui.objectList.querySelector(`[data-mesh-checkbox="${objectId}"]`);
+      if (visibleCheckbox) {
+        visibleCheckbox.checked = !!record.visible;
+      }
+      if (pointCloudCheckbox) {
+        pointCloudCheckbox.checked = !!record.pointCloudVisible;
+      }
+      if (bboxCheckbox) {
+        bboxCheckbox.checked = !!record.bboxVisible;
+      }
+      if (meshCheckbox) {
+        meshCheckbox.checked = !!record.meshVisible;
+      }
+    }
+
+    function syncObjectLayers(objectId) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+      const pointCloud = state.pointCloudLayers.get(objectId);
+      if (pointCloud) {
+        pointCloud.setVisible(!!record.pointCloudVisible);
+      }
+      const bbox = state.bboxEntities.get(objectId);
+      if (bbox?.boxEntity) {
+        bbox.boxEntity.show = !!record.bboxVisible;
+      }
+      setMeshEntityVisible(objectId, !!record.meshVisible);
+      updateObjectLayerCheckboxes(objectId);
+    }
+
+    async function enableObjectLayer(objectId, layerType) {
+      selectObject(objectId, false);
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+      ensureObjectBaseVisible(record, layerType);
+      if (layerType === 'pointcloud') {
+        record.pointCloudVisible = true;
+        await setPointCloudVisible(objectId, true);
+      } else if (layerType === 'mesh') {
+        record.meshVisible = true;
+        await setMeshVisible(objectId, true);
+      } else if (layerType === 'bbox') {
+        record.bboxVisible = true;
+        setBboxVisible(objectId, true);
+      } else if (layerType === 'footprint') {
+        setObjectVisible(objectId, true);
+      }
+      syncObjectLayers(objectId);
+    }
+
+    async function handleObjectLayerToggle(objectId, layerType, checked) {
+      console.info('[cesium-demo:toggle]', objectId, layerType, '->', checked);
+      if (!checked) {
+        if (layerType === 'pointcloud') {
+          await setPointCloudVisible(objectId, false);
+        } else if (layerType === 'mesh') {
+          await setMeshVisible(objectId, false);
+        } else if (layerType === 'bbox') {
+          setBboxVisible(objectId, false);
+        } else if (layerType === 'footprint') {
+          setObjectVisible(objectId, false);
+        }
+        syncObjectLayers(objectId);
+        return;
+      }
+      await enableObjectLayer(objectId, layerType);
+    }
+
+    async function handleObjectFocus(objectId) {
+      console.info('[cesium-demo:focus]', objectId, 'focus requested');
+      selectObject(objectId, false);
+      await focusObjectWithFallbacks(objectId);
+      updateObjectLayerCheckboxes(objectId);
+    }
+
+    function withLoggedAsyncAction(label, action) {
+      return async () => {
+        try {
+          await action();
+        } catch (error) {
+          console.error(`[cesium-demo:${label}]`, error);
+          setDataStatus(`${label} 失败: ${error.message || error}`);
+        }
+      };
+    }
+
+    function wrapWithSelection(objectId, action) {
+      return withLoggedAsyncAction(`object-${objectId}`, async () => {
+        selectObject(objectId, false);
+        await action();
+      });
+    }
+
+    function selectObject(objectId, shouldFocus = false) {
+      const record = state.objects.get(objectId);
+      if (!record) {
+        return;
+      }
+
+      state.selectedObjectId = objectId;
+      ui.attributesPanel.textContent = formatJson(record.attributes || record.object || {});
+      ui.geometryPanel.textContent = formatJson(record.geometry || {});
+      renderObjectList();
+      if (effects) {
+        effects.setSelectedObject(objectId);
+      }
+
+      if (shouldFocus && record.visible) {
+        focusObject(objectId);
       }
     }
 
@@ -1223,6 +1805,9 @@
       ui.attributesPanel.textContent = formatJson(record.attributes || record.object || {});
       ui.geometryPanel.textContent = formatJson(record.geometry || {});
       renderObjectList();
+      if (effects) {
+        effects.setSelectedObject(objectId);
+      }
 
       if (shouldFocus && record.visible) {
         focusObject(objectId);
@@ -1267,7 +1852,9 @@
         visibleCheckbox.type = 'checkbox';
         visibleCheckbox.checked = record.visible;
         visibleCheckbox.dataset.visibleCheckbox = objectId;
-        visibleCheckbox.addEventListener('change', () => setObjectVisible(objectId, visibleCheckbox.checked));
+        visibleCheckbox.addEventListener('change', withLoggedAsyncAction(`footprint-${objectId}`, async () => {
+          await handleObjectLayerToggle(objectId, 'footprint', visibleCheckbox.checked);
+        }));
         const visibleText = document.createElement('span');
         visibleText.textContent = '显示 footprint';
         visibleToggle.appendChild(visibleCheckbox);
@@ -1279,7 +1866,9 @@
         pointCloudCheckbox.type = 'checkbox';
         pointCloudCheckbox.checked = record.pointCloudVisible;
         pointCloudCheckbox.dataset.pointcloudCheckbox = objectId;
-        pointCloudCheckbox.addEventListener('change', () => setPointCloudVisible(objectId, pointCloudCheckbox.checked));
+        pointCloudCheckbox.addEventListener('change', withLoggedAsyncAction(`pointcloud-${objectId}`, async () => {
+          await handleObjectLayerToggle(objectId, 'pointcloud', pointCloudCheckbox.checked);
+        }));
         const pointCloudText = document.createElement('span');
         pointCloudText.textContent = '显示点云';
         pointCloudToggle.appendChild(pointCloudCheckbox);
@@ -1291,7 +1880,9 @@
         bboxCheckbox.type = 'checkbox';
         bboxCheckbox.checked = record.bboxVisible;
         bboxCheckbox.dataset.bboxCheckbox = objectId;
-        bboxCheckbox.addEventListener('change', () => setBboxVisible(objectId, bboxCheckbox.checked));
+        bboxCheckbox.addEventListener('change', withLoggedAsyncAction(`bbox-${objectId}`, async () => {
+          await handleObjectLayerToggle(objectId, 'bbox', bboxCheckbox.checked);
+        }));
         const bboxText = document.createElement('span');
         bboxText.textContent = '显示 bbox';
         bboxToggle.appendChild(bboxCheckbox);
@@ -1303,7 +1894,9 @@
         meshCheckbox.type = 'checkbox';
         meshCheckbox.checked = record.meshVisible;
         meshCheckbox.dataset.meshCheckbox = objectId;
-        meshCheckbox.addEventListener('change', () => setMeshVisible(objectId, meshCheckbox.checked));
+        meshCheckbox.addEventListener('change', withLoggedAsyncAction(`mesh-${objectId}`, async () => {
+          await handleObjectLayerToggle(objectId, 'mesh', meshCheckbox.checked);
+        }));
         const meshText = document.createElement('span');
         meshText.textContent = '显示 mesh';
         meshToggle.appendChild(meshCheckbox);
@@ -1327,12 +1920,9 @@
 
         const focusButton = document.createElement('button');
         focusButton.textContent = '定位';
-        focusButton.addEventListener('click', () => {
-          if (!record.visible) {
-            setObjectVisible(objectId, true);
-          }
-          selectObject(objectId, true);
-        });
+        focusButton.addEventListener('click', withLoggedAsyncAction(`focus-${objectId}`, async () => {
+          await handleObjectFocus(objectId);
+        }));
 
         actions.appendChild(selectButton);
         actions.appendChild(focusButton);
@@ -1368,11 +1958,17 @@
       const footprint = createFootprint(record);
       if (footprint) {
         state.footprintEntities.set(objectId, footprint);
+        if (effects) {
+          effects.registerObjectEntities(objectId, [footprint.fillEntity, footprint.outlineEntity]);
+        }
       }
 
       const bbox = createBbox(record);
       if (bbox) {
         state.bboxEntities.set(objectId, bbox);
+        if (effects) {
+          effects.registerObjectEntities(objectId, [bbox.boxEntity]);
+        }
       }
     }
 
@@ -1445,6 +2041,7 @@
     state.anchorLat = initialConfig.anchorLat;
     state.anchorHeight = initialConfig.anchorHeight;
     fillInputs();
+    initializeEffectsUi();
 
     let viewer;
     try {
@@ -1455,6 +2052,7 @@
         infoBox: true,
         shouldAnimate: false
       });
+      initializeEffectsController();
       resetCamera(viewer);
       setViewerStatus('Cesium 已初始化。');
     } catch (error) {
@@ -1467,16 +2065,19 @@
     });
     ui.resetViewButton.addEventListener('click', () => resetCamera(viewer));
     ui.scenePointCloudCheckbox.addEventListener('change', () => {
+      console.info('[cesium-demo:scene-pointcloud]', 'checkbox ->', ui.scenePointCloudCheckbox.checked);
       setScenePointCloudVisible(ui.scenePointCloudCheckbox.checked);
     });
     ui.gisVectorsCheckbox.addEventListener('change', () => {
       setGisVectorsVisible(ui.gisVectorsCheckbox.checked);
     });
     ui.focusScenePointCloudButton.addEventListener('click', async () => {
+      console.info('[cesium-demo:scene-pointcloud]', 'focus button clicked');
       try {
         await ensureScenePointCloudLoaded();
         focusScenePointCloud();
       } catch (error) {
+        console.error('[cesium-demo:scene-pointcloud]', 'focus failed', error);
         setDataStatus(`场景点云定位失败: ${error.message || error}`);
       }
     });
@@ -1499,6 +2100,9 @@
     });
     ui.hideObjectLayersButton.addEventListener('click', () => {
       hideAllObjectLayers();
+    });
+    ui.applyEffectsButton.addEventListener('click', () => {
+      applyEffectsFromControls();
     });
 
     applyConfig();

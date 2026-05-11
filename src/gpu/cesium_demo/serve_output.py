@@ -17,6 +17,20 @@ CESIUM_CANDIDATES = [
 ]
 CESIUM_DIR = next((path for path in CESIUM_CANDIDATES if path.exists()), CESIUM_CANDIDATES[0])
 CESIUM_MOUNT_PATH = '/cesium'
+PLAYCANVAS_CANDIDATES = [
+    DEMO_DIR.parents[3] / 'supersplat' / 'node_modules' / 'playcanvas' / 'build',
+    Path('/mnt/github/map_data_processing/supersplat/node_modules/playcanvas/build'),
+]
+PLAYCANVAS_DIR = next((path for path in PLAYCANVAS_CANDIDATES if path.exists()), PLAYCANVAS_CANDIDATES[0])
+PLAYCANVAS_MOUNT_PATH = '/playcanvas'
+SPLAT_TRANSFORM_CANDIDATES = [
+    DEMO_DIR.parents[3] / 'supersplat' / 'node_modules' / '@playcanvas' / 'splat-transform' / 'dist',
+    Path('/mnt/github/map_data_processing/supersplat/node_modules/@playcanvas/splat-transform/dist'),
+]
+SPLAT_TRANSFORM_DIR = next((path for path in SPLAT_TRANSFORM_CANDIDATES if path.exists()), SPLAT_TRANSFORM_CANDIDATES[0])
+SPLAT_TRANSFORM_MOUNT_PATH = '/splat-transform'
+
+mimetypes.add_type('application/javascript', '.mjs')
 
 mimetypes.add_type('application/geo+json', '.geojson')
 mimetypes.add_type('application/json', '.json')
@@ -30,6 +44,10 @@ class DemoRequestHandler(SimpleHTTPRequestHandler):
     mount_path = DEFAULT_MOUNT_PATH
     cesium_dir = CESIUM_DIR
     cesium_mount_path = CESIUM_MOUNT_PATH
+    playcanvas_dir = PLAYCANVAS_DIR
+    playcanvas_mount_path = PLAYCANVAS_MOUNT_PATH
+    splat_transform_dir = SPLAT_TRANSFORM_DIR
+    splat_transform_mount_path = SPLAT_TRANSFORM_MOUNT_PATH
 
     def end_headers(self):
         self.send_header('Access-Control-Allow-Origin', '*')
@@ -50,6 +68,14 @@ class DemoRequestHandler(SimpleHTTPRequestHandler):
         if clean_path.startswith(self.cesium_mount_path):
             relative = clean_path[len(self.cesium_mount_path):].lstrip('/')
             return str(self._safe_join(self.cesium_dir, relative))
+
+        if clean_path.startswith(self.playcanvas_mount_path):
+            relative = clean_path[len(self.playcanvas_mount_path):].lstrip('/')
+            return str(self._safe_join(self.playcanvas_dir, relative))
+
+        if clean_path.startswith(self.splat_transform_mount_path):
+            relative = clean_path[len(self.splat_transform_mount_path):].lstrip('/')
+            return str(self._safe_join(self.splat_transform_dir, relative))
 
         relative = clean_path.lstrip('/')
         return str(self._safe_join(self.demo_dir, relative))
@@ -106,6 +132,8 @@ def main():
     print(f'  mount_path : {mount_path}')
     print(f'  cesium_dir : {DemoRequestHandler.cesium_dir}')
     print(f'  cesium_url : http://{args.host}:{args.port}{DemoRequestHandler.cesium_mount_path}/Build/Cesium/Cesium.js')
+    print(f'  playcanvas : {DemoRequestHandler.playcanvas_dir}')
+    print(f'  pc_url     : http://{args.host}:{args.port}{DemoRequestHandler.playcanvas_mount_path}/playcanvas.min.js')
     print(f'  url        : http://{args.host}:{args.port}/')
     print(f'  dataRoot   : http://{args.host}:{args.port}{mount_path}')
 
